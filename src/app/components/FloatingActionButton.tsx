@@ -79,7 +79,7 @@ export function FloatingActionButton({
   const [mounted,    setMounted]    = useState(false);
 
   const today = new Date().toLocaleDateString();
-  const [selectedDate,  setSelectedDate]  = useState(today);
+  const [selectedDates, setSelectedDates] = useState<Set<string>>(new Set([today]));
   const [assignment,    setAssignment]    = useState(DEFAULT_ASSIGNMENT);
   const [site,          setSite]          = useState(getSitesForAssignment(DEFAULT_ASSIGNMENT)[0]);
   const [workHoursType, setWorkHoursType] = useState('Standard');
@@ -88,9 +88,21 @@ export function FloatingActionButton({
 
   const weekDates = getCurrentWeekDates();
 
+  const toggleDate = (val: string) => {
+    setSelectedDates(prev => {
+      const next = new Set(prev);
+      if (next.has(val)) {
+        if (next.size > 1) next.delete(val); // always keep at least one selected
+      } else {
+        next.add(val);
+      }
+      return next;
+    });
+  };
+
   const openDrawer = () => {
     setMounted(true);
-    setSelectedDate(today);
+    setSelectedDates(new Set([today]));
     setAssignment(DEFAULT_ASSIGNMENT);
     setSite(getSitesForAssignment(DEFAULT_ASSIGNMENT)[0]);
     setWorkHoursType('Standard');
@@ -117,23 +129,28 @@ export function FloatingActionButton({
       return;
     }
     const totalHours = calcHours(startTime, endTime);
-    const newEntry: WorkEntry = {
-      id:           Date.now().toString(),
-      date:         selectedDate,
-      weekOf:       getMondayOfWeek(new Date(selectedDate.replace(/(\d+)\/(\d+)\/(\d+)/, '$3-$1-$2'))),
-      rotation:     currentRotation,
-      assignment:   getAssignmentLabel(assignment),
-      checkInTime:  startTime,
-      checkOutTime: endTime,
-      totalHours,
-      submitted:    false,
-      location:     site,
-      shiftType:    workHoursType,
-    };
-    onAddEntry(newEntry);
+    const sortedDates = weekDates.filter(d => selectedDates.has(d.value)).map(d => d.value);
+    sortedDates.forEach((dateVal, i) => {
+      const newEntry: WorkEntry = {
+        id:              `${Date.now()}-${i}`,
+        date:            dateVal,
+        weekOf:          getMondayOfWeek(new Date(dateVal.replace(/(\d+)\/(\d+)\/(\d+)/, '$3-$1-$2'))),
+        rotation:        currentRotation,
+        assignment:      getAssignmentLabel(assignment),
+        checkInTime:     startTime,
+        checkOutTime:    endTime,
+        totalHours,
+        submitted:       false,
+        location:        site,
+        shiftType:       workHoursType,
+        checkOutNextDay: crossMidnight,
+      };
+      onAddEntry(newEntry);
+    });
+    const count = sortedDates.length;
     closeDrawer();
-    toast.success('Time logged', {
-      description: `${getAssignmentLabel(assignment)} · ${fmt12(startTime)}–${fmt12(endTime)} · ${totalHours.toFixed(1)} hrs`,
+    toast.success(count > 1 ? `${count} entries added` : 'Entry added', {
+      description: `${getAssignmentLabel(assignment)} · ${fmt12(startTime)}–${fmt12(endTime)} · ${totalHours.toFixed(1)}h${count > 1 ? ` × ${count} days` : ''}`,
     });
   };
 
@@ -176,10 +193,10 @@ export function FloatingActionButton({
           onClick={openDrawer}
           className={`${fabPosition} h-11 px-4 rounded-full flex items-center gap-2 shadow-md active:scale-95 transition-all duration-200 border`}
           style={{ background: '#ffffff', borderColor: '#275a90', color: '#00548b', boxShadow: '0 2px 10px rgba(39,90,144,0.18)' }}
-          aria-label="Log time entry"
+          aria-label="Add entry"
         >
           <Plus className="w-4 h-4" />
-          <span className="text-sm font-semibold tracking-tight">Log Time</span>
+          <span className="text-sm font-semibold tracking-tight">Add Entry</span>
         </button>
       )}
 
@@ -211,8 +228,7 @@ export function FloatingActionButton({
                 <Clock className="w-4 h-4 text-[#1b3950]" />
               </div>
               <div>
-                <h2 className="text-slate-900 text-base font-semibold">Log Time</h2>
-                <p className="text-slate-400 text-sm">Enter your work hours directly</p>
+                <h2 className="text-slate-900 text-base font-semibold">Add Entry</h2>
               </div>
             </div>
             <button
@@ -226,66 +242,64 @@ export function FloatingActionButton({
           {/* Form body */}
           <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
 
-            {/* Date selector */}
+            {/* Instruction */}
+            <p className="text-sm" style={{ color: '#6b7280' }}>
+              You can select multiple days if the hours and assignment are the same. For different assignments or sites, create a separate entry.
+            </p>
+
+            {/* Date selector — multi-select */}
             <div>
-              <label className="block text-slate-700 text-sm font-medium mb-1.5">Date</label>
-              <div className="flex gap-1.5 flex-wrap">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-slate-700 text-sm font-medium">Date</label>
+                {selectedDates.size > 1 && (
+                  <span className="text-xs font-medium px-2 py-0.5 rounded-full" style={{ background: '#e0edf8', color: '#275a90' }}>
+                    {selectedDates.size} days selected
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-7 gap-1.5">
                 {weekDates.map(d => {
                   const entriesForDay = (workEntries ?? []).filter(e => e.date === d.value && !e.isDayOff);
-                  const dayOffLogged  = (workEntries ?? []).some(e => e.date === d.value && e.isDayOff);
                   const totalLogged   = entriesForDay.reduce((s, e) => s + (e.totalHours || 0), 0);
-                  const isSelected    = selectedDate === d.value;
+                  const isSelected    = selectedDates.has(d.value);
+                  const [dayName, dayNum] = d.label.split(' ');
                   return (
                     <button
                       key={d.value}
-                      onClick={() => setSelectedDate(d.value)}
-                      className={`relative flex flex-col items-center px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all border ${
+                      onClick={() => toggleDate(d.value)}
+                      className={`relative flex flex-col items-center py-3 rounded-lg text-xs font-medium transition-all border ${
                         isSelected
                           ? 'text-white border-transparent'
                           : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
                       }`}
                       style={isSelected ? { background: '#1b3950', borderColor: '#1b3950' } : {}}
                     >
-                      <span>{d.label}</span>
-                      {(entriesForDay.length > 0 || dayOffLogged) && (
-                        <span className={`mt-0.5 text-xs leading-tight font-medium ${isSelected ? 'text-blue-200' : dayOffLogged ? 'text-slate-500' : 'text-emerald-600'}`}>
-                          {dayOffLogged ? 'N/S' : `${totalLogged.toFixed(1)}h`}
+                      <span className="text-[10px] leading-none mb-0.5" style={{ opacity: isSelected ? 0.7 : 0.6 }}>{dayName}</span>
+                      <span className="text-sm font-semibold leading-none">{dayNum}</span>
+                      {entriesForDay.length > 0 && (
+                        <span className={`mt-0.5 text-[9px] leading-tight font-medium ${isSelected ? 'text-blue-200' : 'text-emerald-600'}`}>
+                          {totalLogged.toFixed(1)}h
                         </span>
-                      )}
-                      {!isSelected && entriesForDay.length > 0 && (
-                        <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-400 border border-white" />
                       )}
                     </button>
                   );
                 })}
               </div>
 
-              {/* Already-logged notice for selected date */}
+              {/* Notice: days with existing entries */}
               {(() => {
-                const entriesForSelected = (workEntries ?? []).filter(e => e.date === selectedDate && !e.isDayOff);
-                const dayOffSelected     = (workEntries ?? []).some(e => e.date === selectedDate && e.isDayOff);
-                if (dayOffSelected) return (
-                  <div className="mt-2 flex items-center gap-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg">
-                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0" />
-                    <p className="text-slate-700 text-sm">Marked as No Shift Scheduled — you can still add a work entry if needed.</p>
-                  </div>
+                const selectedList = weekDates.filter(d => selectedDates.has(d.value));
+                const daysWithEntries = selectedList.filter(d =>
+                  (workEntries ?? []).some(e => e.date === d.value && !e.isDayOff)
                 );
-                if (entriesForSelected.length > 0) return (
-                  <div className="mt-2 px-3 py-2 bg-white border border-slate-200 rounded-lg">
-                    <p className="text-sm font-medium mb-1" style={{ color: '#000000' }}>
-                      {entriesForSelected.length} entr{entriesForSelected.length > 1 ? 'ies' : 'y'} already logged · {entriesForSelected.reduce((s, e) => s + (e.totalHours || 0), 0).toFixed(1)} hrs total
+                if (daysWithEntries.length === 0) return null;
+                return (
+                  <div className="mt-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg">
+                    <p className="text-sm" style={{ color: '#92400e' }}>
+                      {daysWithEntries.map(d => d.label.split(' ')[0]).join(', ')} already {daysWithEntries.length > 1 ? 'have' : 'has'} entries — this will add on top.
                     </p>
-                    <div className="space-y-0.5">
-                      {entriesForSelected.map(e => (
-                        <p key={e.id} className="text-sm font-mono" style={{ color: '#000000' }}>
-                          {fmt12(e.checkInTime)}–{e.checkOutTime ? fmt12(e.checkOutTime) : '…'} · {e.assignment || e.rotation}
-                        </p>
-                      ))}
-                    </div>
-                    <p className="text-sm mt-1" style={{ color: '#000000' }}>Logging here will add another entry for this day.</p>
                   </div>
                 );
-                return null;
               })()}
             </div>
 
@@ -301,47 +315,45 @@ export function FloatingActionButton({
             />
 
             {/* Start / End time */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-slate-700 text-sm font-medium mb-1.5">Start Time</label>
-                <TimeInput12
-                  value={startTime}
-                  onChange={setStartTime}
-                  className="w-full"
-                />
-              </div>
-              <div>
-                <label className="block text-slate-700 text-sm font-medium mb-1.5">
-                  End Time
-                  {crossMidnight && (
-                    <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-600 border border-amber-200 leading-tight">+1 day</span>
-                  )}
-                </label>
-                <div className="relative">
-                  <TimeInput12
-                    value={endTime}
-                    onChange={setEndTime}
-                    className="w-full"
-                  />
-                  {crossMidnight && (
-                    <span className="absolute -top-2 -right-1.5 text-xs bg-amber-100 text-amber-600 px-1.5 py-0.5 rounded font-semibold leading-tight border border-amber-200">+1</span>
-                  )}
+            <div>
+              <p className="text-sm mb-2" style={{ color: '#111827', fontWeight: 500 }}>Time</p>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <p className="text-sm mb-1.5" style={{ color: '#6b7280' }}>Start</p>
+                  <TimeInput12 value={startTime} onChange={setStartTime} className="w-full" />
+                </div>
+                <div>
+                  <p className="text-sm mb-1.5" style={{ color: '#6b7280' }}>End</p>
+                  <TimeInput12 value={endTime} onChange={setEndTime} className="w-full" />
                 </div>
               </div>
+              {duration && (
+                <div className="flex items-center justify-between mt-2">
+                  <div className="flex items-center gap-1.5">
+                    <svg className="w-3.5 h-3.5 shrink-0" style={{ color: '#9ca3af' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    <span className="text-sm tabular-nums" style={{ color: '#6b7280' }}>
+                      Duration: <span style={{ color: '#111827' }}>{duration}</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0" style={{ cursor: 'default' }}>
+                    <div
+                      className="relative rounded-full"
+                      style={{ width: 36, height: 20, background: crossMidnight ? '#275a90' : '#dfe2e2' }}
+                    >
+                      <div
+                        className="absolute top-0.5 rounded-full transition-all"
+                        style={{
+                          width: 16, height: 16,
+                          background: crossMidnight ? '#ffffff' : '#869597',
+                          left: crossMidnight ? 18 : 2,
+                        }}
+                      />
+                    </div>
+                    <span className="text-sm" style={{ color: '#334041' }}>Next day</span>
+                  </div>
+                </div>
+              )}
             </div>
-
-            {/* Duration preview */}
-            {duration && (
-              <div className="bg-[#1b3950]/5 border border-[#1b3950]/12 rounded-xl px-4 py-3 flex items-center justify-between">
-                <span className="text-slate-700 text-sm">Total duration</span>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[#1b3950] text-sm font-semibold">{duration}</span>
-                  {crossMidnight && (
-                    <span className="text-xs bg-slate-100 text-slate-600 border border-slate-200 px-1.5 py-0.5 rounded font-semibold leading-tight">crosses midnight</span>
-                  )}
-                </div>
-              </div>
-            )}
 
             {/* ACGME compliance preview */}
             {(() => {
@@ -351,75 +363,71 @@ export function FloatingActionButton({
               const daysWorked = new Set(weekEntries.map(e => e.date)).size;
               const daysOff = 7 - daysWorked;
               const maxShift = weekEntries.length ? Math.max(...weekEntries.map(e => e.totalHours ?? 0)) : 0;
+              const sortedShifts = [...weekEntries].filter(e => e.checkOutTime).sort((a, b) => a.checkInTime.localeCompare(b.checkInTime));
               const longestBreak = (() => {
-                const sorted = [...weekEntries].filter(e => e.checkOutTime).sort((a, b) => a.checkInTime.localeCompare(b.checkInTime));
                 let max = 0;
-                for (let i = 1; i < sorted.length; i++) {
-                  const gap = calcHours(sorted[i - 1].checkOutTime!, sorted[i].checkInTime);
+                for (let i = 1; i < sortedShifts.length; i++) {
+                  const gap = calcHours(sortedShifts[i - 1].checkOutTime!, sortedShifts[i].checkInTime);
                   if (gap > 0) max = Math.max(max, gap);
                 }
                 return max;
               })();
+              const minBreak = (() => {
+                let min = Infinity;
+                for (let i = 1; i < sortedShifts.length; i++) {
+                  const gap = calcHours(sortedShifts[i - 1].checkOutTime!, sortedShifts[i].checkInTime);
+                  if (gap > 0) min = Math.min(min, gap);
+                }
+                return min;
+              })();
 
               const rules: { label: string; detail: string; status: 'pass' | 'warn' | 'fail' }[] = [
                 (() => {
-                  if (loggedTotal > 80) return { label: 'Max 80 hours/week (4-week rolling average)', detail: `${loggedTotal.toFixed(1)} hrs — potential violation`, status: 'fail' as const };
-                  if (loggedTotal > 75) return { label: 'Max 80 hours/week (4-week rolling average)', detail: `${loggedTotal.toFixed(1)} hrs — approaching limit`, status: 'warn' as const };
-                  return { label: 'Max 80 hours/week (4-week rolling average)', detail: `${loggedTotal.toFixed(1)} hrs this week`, status: 'pass' as const };
+                  if (loggedTotal > 80) return { label: 'Max 80h/week avg', detail: `${loggedTotal.toFixed(1)}h worked this week`, status: 'fail' as const };
+                  if (loggedTotal > 75) return { label: 'Max 80h/week avg', detail: `${loggedTotal.toFixed(1)}h worked this week`, status: 'warn' as const };
+                  return { label: 'Max 80h/week avg', detail: loggedTotal > 0 ? `${loggedTotal.toFixed(1)}h worked this week` : 'No shifts added yet', status: 'pass' as const };
                 })(),
                 (() => {
-                  if (daysOff < 1) return { label: '1 day off in 7', detail: 'No day off logged this week', status: 'fail' as const };
-                  return { label: '1 day off in 7', detail: `${daysOff} day${daysOff !== 1 ? 's' : ''} off this week`, status: 'pass' as const };
+                  if (daysOff < 1) return { label: '1 day off in 7', detail: '0 days off recorded', status: 'fail' as const };
+                  return { label: '1 day off in 7', detail: `${daysOff} day${daysOff !== 1 ? 's' : ''} off recorded`, status: 'pass' as const };
                 })(),
                 (() => {
-                  if (maxShift > 24) return { label: 'Max 24-hour continuous duty', detail: `${maxShift.toFixed(1)} hrs — exceeds limit`, status: 'fail' as const };
-                  if (maxShift > 20) return { label: 'Max 24-hour continuous duty', detail: `${maxShift.toFixed(1)} hrs — approaching limit`, status: 'warn' as const };
-                  return { label: 'Max 24-hour continuous duty', detail: `${maxShift.toFixed(1)} hrs max shift`, status: 'pass' as const };
+                  if (maxShift > 24) return { label: 'Max 24h continuous duty', detail: `${maxShift.toFixed(1)}h longest shift`, status: 'fail' as const };
+                  if (maxShift > 20) return { label: 'Max 24h continuous duty', detail: `${maxShift.toFixed(1)}h longest shift`, status: 'warn' as const };
+                  return { label: 'Max 24h continuous duty', detail: maxShift > 0 ? `${maxShift.toFixed(1)}h longest shift` : 'No shifts added yet', status: 'pass' as const };
                 })(),
                 (() => {
-                  if (longestBreak > 0 && longestBreak < 14) return { label: '14-hour break after 24-hour call', detail: `${longestBreak.toFixed(1)} hr break logged (need ≥14)`, status: 'fail' as const };
-                  return { label: '14-hour break after 24-hour call', detail: '', status: 'pass' as const };
+                  if (longestBreak > 0 && longestBreak < 14) return { label: '14h break after 24h call', detail: `${longestBreak.toFixed(1)}h shortest break`, status: 'fail' as const };
+                  return { label: '14h break after 24h call', detail: longestBreak > 0 ? `${longestBreak.toFixed(1)}h shortest break` : 'No 24h calls', status: 'pass' as const };
                 })(),
                 (() => {
-                  if (maxShift > 28) return { label: 'Max 28-hour shift (with 4-hour handoff)', detail: `${maxShift.toFixed(1)} hrs — exceeds limit`, status: 'fail' as const };
-                  return { label: 'Max 28-hour shift (with 4-hour handoff)', detail: '', status: 'pass' as const };
+                  if (minBreak < Infinity && minBreak < 8) return { label: '8h break after work period', detail: `${minBreak.toFixed(1)}h shortest break`, status: 'fail' as const };
+                  return { label: '8h break after work period', detail: minBreak < Infinity ? `${minBreak.toFixed(1)}h shortest break` : 'No consecutive shifts', status: 'pass' as const };
                 })(),
               ];
 
               return (
-                <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-                  <p className="text-xs uppercase tracking-wider px-3 pt-3 pb-2" style={{ color: '#6b7280', fontWeight: 600 }}>ACGME · This Week</p>
-                  <div className="divide-y divide-slate-100">
-                    {rules.map((rule, i) => (
-                      <div key={i} className="flex items-start gap-2.5 px-3 py-2.5">
-                        <div className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5"
-                          style={{ background: rule.status === 'fail' ? '#dc2626' : rule.status === 'warn' ? '#b45309' : '#15803d' }}>
-                          {rule.status === 'pass'
-                            ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 5l2 2 4-4" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                            : <span style={{ color: 'white', fontSize: '11px', fontWeight: 700, lineHeight: 1 }}>!</span>
-                          }
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm" style={{ color: '#000000', fontWeight: rule.status !== 'pass' ? 600 : 400 }}>{rule.label}</p>
-                          {rule.detail && rule.status !== 'pass' && <p className="text-sm mt-0.5" style={{ color: '#475569' }}>{rule.detail}</p>}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                null
               );
             })()}
           </div>
 
-          {/* Confirm button */}
-          <div className="shrink-0 px-4 py-4 border-t border-slate-100 bg-white">
+          {/* Action buttons */}
+          <div className="shrink-0 px-4 py-4 border-t border-slate-100 bg-white flex gap-3">
+            <button
+              onClick={closeDrawer}
+              className="py-3.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 active:scale-[0.98] transition-all duration-150 border border-slate-200"
+              style={{ color: '#374151', background: '#f8fafc', minWidth: 96 }}
+            >
+              Cancel
+            </button>
             <button
               onClick={handleLogEntry}
-              className="w-full py-3.5 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2 active:scale-[0.98] transition-all duration-150"
+              className="flex-1 py-3.5 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2 active:scale-[0.98] transition-all duration-150"
               style={{ background: '#1b3950', boxShadow: '0 4px 14px rgba(27,57,80,0.35)' }}
             >
               <Check className="w-4 h-4" />
-              Log Entry
+              {selectedDates.size > 1 ? `Add to ${selectedDates.size} Days` : 'Add Entry'}
             </button>
           </div>
         </div>

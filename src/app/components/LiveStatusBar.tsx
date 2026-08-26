@@ -185,7 +185,7 @@ export function LiveStatusBar({
     
     // Show "Forgot to End" toast with edit option
     toast.success(`Duty ended at ${endTime}`, {
-      description: `${totalHours.toFixed(1)} hours logged`,
+      description: `${totalHours.toFixed(1)} hours added`,
       action: {
         label: 'Edit End Time',
         onClick: () => {

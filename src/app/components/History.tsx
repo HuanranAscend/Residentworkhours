@@ -121,7 +121,7 @@ export function History({ workEntries }: HistoryProps) {
                         <td className="px-6 py-4 text-slate-600 text-sm">{entry.checkInTime}</td>
                         <td className="px-6 py-4 text-slate-600 text-sm">{entry.checkOutTime || 'In Progress'}</td>
                         <td className="px-6 py-4">
-                          <span className="text-blue-600">{entry.totalHours?.toFixed(1) || '-'} hrs</span>
+                          <span className="text-blue-600">{entry.totalHours?.toFixed(1) || '-'}h</span>
                         </td>
                         <td className="px-6 py-4">
                           {!entry.checkOutTime ? (

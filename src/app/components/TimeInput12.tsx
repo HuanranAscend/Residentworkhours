@@ -5,6 +5,7 @@ interface TimeInput12Props {
   onChange: (value: string) => void;
   className?: string;
   autoFocus?: boolean;
+  compact?: boolean;
 }
 
 function to12(h24: number): { hour: number; ampm: 'AM' | 'PM' } {
@@ -16,7 +17,7 @@ function to24(hour12: number, ampm: 'AM' | 'PM'): number {
   return hour12 === 12 ? 12 : hour12 + 12;
 }
 
-export function TimeInput12({ value, onChange, className = '', autoFocus = false }: TimeInput12Props) {
+export function TimeInput12({ value, onChange, className = '', autoFocus = false, compact = false }: TimeInput12Props) {
   const parts = (value || '07:00').split(':');
   const h24   = parseInt(parts[0] || '7', 10);
   const mStr  = (parts[1] || '00').padStart(2, '0');
@@ -69,7 +70,7 @@ export function TimeInput12({ value, onChange, className = '', autoFocus = false
     [&::-webkit-inner-spin-button]:appearance-none select-text text-slate-900`;
 
   return (
-    <div className={`flex items-center gap-0.5 px-3 py-2.5 rounded-lg bg-white border border-slate-200 focus-within:ring-2 focus-within:ring-[#00548B]/40 focus-within:border-[#00548B]/40 transition-shadow ${className}`}>
+    <div className={`flex items-center gap-0.5 ${compact ? 'px-2 py-2' : 'px-3 py-2.5'} rounded-lg bg-white border border-slate-200 focus-within:ring-2 focus-within:ring-[#00548B]/40 focus-within:border-[#00548B]/40 transition-shadow ${className}`}>
       <input
         ref={hourRef}
         type="number"
@@ -99,7 +100,7 @@ export function TimeInput12({ value, onChange, className = '', autoFocus = false
       <button
         type="button"
         onClick={toggleAmpm}
-        className="ml-1 min-w-[44px] min-h-[44px] flex items-center justify-center text-xs font-semibold rounded transition-colors"
+        className={`ml-1 flex items-center justify-center text-xs font-semibold rounded transition-colors ${compact ? 'w-8 h-8 min-w-0' : 'min-w-[44px] min-h-[44px]'}`}
         style={{ background: '#f1f5f9', color: '#1b3950' }}
         aria-label="Toggle AM/PM"
       >

@@ -1,5 +1,5 @@
 import { WorkEntry } from '../contexts/AppContext';
-import { Calendar, CheckCircle, AlertTriangle, Moon, ChevronDown, Users } from 'lucide-react';
+import { Calendar, CheckCircle, AlertTriangle, CalendarX2, ChevronDown, Users } from 'lucide-react';
 import { useState } from 'react';
 
 type MonthlyOverviewProps = {
@@ -81,7 +81,7 @@ function getStatusIcon(status: DayStatus): JSX.Element | null {
     case 'non-compliant':
       return <AlertTriangle className={`${iconClasses} text-slate-500 opacity-60`} />;
     case 'day-off':
-      return <Moon className={`${iconClasses} text-blue-700 opacity-60`} />;
+      return <CalendarX2 className={`${iconClasses} text-blue-700 opacity-60`} />;
     case 'conference':
       return <Users className={`${iconClasses} text-purple-700 opacity-60`} />;
     default:
@@ -276,7 +276,7 @@ export function MonthlyOverview({ workEntries, currentMonth = new Date() }: Mont
           
           <div className="flex items-center gap-2">
             <div className="w-6 h-6 rounded bg-blue-100 border border-blue-200 flex items-center justify-center">
-              <Moon className="w-3 h-3 text-blue-700" />
+              <CalendarX2 className="w-3 h-3 text-blue-700" />
             </div>
             <span className="text-sm text-slate-600">No Shift Scheduled</span>
           </div>

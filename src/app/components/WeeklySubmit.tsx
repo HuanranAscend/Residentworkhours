@@ -4,12 +4,14 @@ import { WorkEntry } from '../contexts/AppContext';
 import { useLayout } from '../contexts/LayoutContext';
 import { TimeInput12 } from './TimeInput12';
 import {
-  CheckCircle, Check, Clock, Send,
+  CheckCircle, AlertCircle, HelpCircle, Check, Clock, Send,
   ChevronLeft, ChevronRight, Plus, X, MapPin, Moon,
   ChevronDown, ChevronUp, Pencil, Trash2, MessageSquare,
-  AlertTriangle, Info, ArrowRight, Sunrise, Umbrella, HeartPulse, BookOpen, Coffee, Plane,
+  AlertTriangle, Info, ArrowRight, Sunrise, Umbrella, HeartPulse, BookOpen, Coffee, Plane, BedDouble, CalendarX,
 } from 'lucide-react';
 import { frameToast } from './FrameToast';
+import { ReviewPeriodView } from './ReviewPeriodView';
+import { IconCheck, IconAlert, IconQuestion } from './StatusIcons';
 import {
   CheckInSelectionForm,
   getAssignmentLabel,
@@ -21,7 +23,7 @@ import {
 // ── Types ───────────────────────────────────────────────────────────────��─────
 type WeeklySubmitProps = {
   workEntries: WorkEntry[];
-  onSubmitWeek: (weekOf: string, note?: string) => void;
+  onSubmitWeek: (weekOf: string, note?: string, violationNotes?: { message: string; reason: string; comment: string }[]) => void;
   onAddEntry: (entry: WorkEntry) => void;
   onUpdateEntry: (id: string, updates: Partial<WorkEntry>) => void;
   onDeleteEntry: (id: string) => void;
@@ -125,9 +127,9 @@ function formatWeekRange(mondayISO: string, periodStartDayIndex = 0): string {
   const monday = new Date(mondayISO);
   const start  = new Date(monday); start.setDate(monday.getDate() + periodStartDayIndex);
   const end    = new Date(start);  end.setDate(start.getDate() + 6);
-  return `${start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${end.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+  return `${start.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} – ${end.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
 }
-function generateWeekDays(mondayISO: string, entries: WorkEntry[], periodStartDayIndex = 0) {
+function generateWeekDays(mondayISO: string, entries: WorkEntry[], periodStartDayIndex = 0, inactiveDays: number[] = []) {
   const monday = new Date(mondayISO);
   const start = new Date(monday);
   start.setDate(monday.getDate() + periodStartDayIndex);
@@ -143,6 +145,7 @@ function generateWeekDays(mondayISO: string, entries: WorkEntry[], periodStartDa
       entries:    dayEntries,
       totalHours: dayEntries.reduce((s, e) => s + (e.totalHours || 0), 0),
       absenceEntry,
+      isInactive: inactiveDays.includes(i),
     };
   });
 }
@@ -151,6 +154,14 @@ function isCrossMidnight(ci: string, co: string): boolean {
   const [ih, im] = ci.split(':').map(Number);
   const [oh, om] = co.split(':').map(Number);
   return (oh * 60 + om) < (ih * 60 + im);
+}
+function isOvernight(e: { checkInTime?: string; checkOutTime?: string; checkOutNextDay?: boolean; totalHours?: number }): boolean {
+  if (e.checkOutNextDay) return true;
+  if (!e.checkInTime || !e.checkOutTime) return false;
+  if (isCrossMidnight(e.checkInTime, e.checkOutTime)) return true;
+  // Manual +1 day: totalHours far exceeds same-day window (e.g. 7AM→1PM stored as 30h)
+  const sameDayH = calculateTotalHours(e.checkInTime, e.checkOutTime);
+  return (e.totalHours ?? 0) > sameDayH + 12;
 }
 // Returns part-1 hours (checkIn→midnight) and part-2 hours (midnight→checkOut)
 function crossMidnightSplit(ci: string, co: string) {
@@ -172,8 +183,8 @@ function AssignmentDropdownItem({ assignment, selected, onSelect }: {
 }) {
   const [hovered, setHovered] = useState(false);
   const sublabel =
-    assignment.type === 'shift_call' ? `Shift / call${assignment.timeRange ? ` · ${assignment.timeRange}` : ''}` :
-    assignment.type === 'clinic'     ? `Clinic${assignment.timeRange ? ` · ${assignment.timeRange}` : ''}` :
+    assignment.type === 'shift_call' ? 'Shift / call' :
+    assignment.type === 'clinic'     ? 'Clinic' :
     assignment.type === 'service'    ? (assignment.sites.length === 1 ? `Service · ${assignment.sites[0]}` : `Service · ${assignment.sites.length} sites`) :
     assignment.type === 'other'      ? 'Moonlighting, release, etc.' :
     undefined;
@@ -197,7 +208,7 @@ function AssignmentDropdownItem({ assignment, selected, onSelect }: {
           {assignment.label}
         </p>
         {sublabel && (
-          <p style={{ fontSize: 11, color: '#6b7280', margin: '2px 0 0', lineHeight: 1.3 }}>{sublabel}</p>
+          <p style={{ fontSize: 12, color: '#6b7280', margin: '2px 0 0', lineHeight: 1.3 }}>{sublabel}</p>
         )}
       </div>
       {selected && <Check style={{ width: 13, height: 13, color: ASSIGN_BLUE, flexShrink: 0 }} />}
@@ -216,7 +227,7 @@ function AssignmentDropdownGroup({ heading, items, selectedId, onSelect, divider
   return (
     <div>
       {divider && <div style={{ height: 1, background: '#f3f4f6', margin: '0 12px' }} />}
-      <div style={{ padding: '8px 14px 3px', fontSize: 10, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.07em', color: '#6b7280' }}>
+      <div style={{ padding: '8px 14px 3px', fontSize: 12, fontWeight: 600, textTransform: 'uppercase' as const, letterSpacing: '0.07em', color: '#6b7280' }}>
         {heading}
       </div>
       {items.map(a => (
@@ -331,9 +342,9 @@ function WeekStrip({ weekDays, todayStr }: { weekDays: ReturnType<typeof generat
         const dotCls       = hasEntries ? 'bg-[#7bb3d4]' : 'bg-slate-200';
         return (
           <div key={i} className="flex flex-col items-center gap-1 py-1">
-            <span className="text-xs" style={{ color: isToday ? '#00548B' : '#000000' }}>{day.dayName}</span>
-            <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs ${isToday ? 'ring-2 ring-[#00548B]/30 bg-[#e3f0fd]' : ''}`}>
-              <span style={{ color: isToday ? '#275a90' : '#000000' }}>{day.dayNumber}</span>
+            <span style={{ fontSize: 13, color: isToday ? '#00548B' : '#000000' }}>{day.dayName}</span>
+            <div className={`w-7 h-7 rounded-full flex items-center justify-center ${isToday ? 'ring-2 ring-[#00548B]/30 bg-[#e3f0fd]' : ''}`}>
+              <span style={{ fontSize: 13, color: isToday ? '#275a90' : '#000000' }}>{day.dayNumber}</span>
             </div>
             <div className={`w-1.5 h-1.5 rounded-full ${dotCls}`} />
           </div>
@@ -361,31 +372,103 @@ type ScenarioDef = {
   violationNote?: string;
   periodStartDayIndex?: number;  // 0=Mon…6=Sun; undefined → 0 (Monday)
   partialDayCount?: number;      // if set, only this many day columns are shown
+  weeklyHoursOverride?: number;  // override total hours used in compliance calc & display
+  absenceDays?: Record<number, string>;  // Mon=0…Sun=6 → absenceType (e.g. 'Vacation')
+  inactiveDays?: number[];               // Mon=0…Sun=6 → day not part of any active rotation
+  perDayOverrides?: Record<number, { checkIn: string; checkOut: string; totalHours: number }>; // per-day time overrides
+  hasBreakViolation?: boolean; // cross-night shift creates <14h rest before next shift
+  submissionNotes?: { message: string; reason: string; comment: string }[];
 };
 const PAST_SCENARIOS: Record<number, ScenarioDef> = {
   // ── unsubmitted — entries logged but timesheet never submitted ───────────
   // Partial Mon-start week: Mon 11 / Tue 12 / Wed 13 logged, rest empty (period ended Wed)
-  [-1]: { kind: 'unsubmitted', pattern: [true, true, true, false, false, false, false], hoursPerDay: 8.5, rotation: 'Internal Medicine', periodStartDayIndex: 0, partialDayCount: 3 },
-  // ── submitted — violation: no day off in 7-day period ────────────────────
-  // ── submitted — May 4-10, within edit window (still editable) ──────────
-  [-2]: { kind: 'submitted', pattern: [true, true, true, false, true, false, false], hoursPerDay: 8.5, rotation: 'Internal Medicine' },
-  // ── submitted — Apr 27-May 3, within 2-week edit window, no day off violation
-  [-3]: { kind: 'submitted', pattern: [true, true, true, true, true, true, true], hoursPerDay: 8.0, rotation: 'Night Float', violationDayIndices: [0,1,2,3,4,5,6], violationNote: 'No day off in a 7-day period — ACGME requires at least 1 day off per week' },
-  [-4]: { kind: 'submitted', pattern: [true, true, true, true, true, false, false],  hoursPerDay: 9.0,  rotation: 'Outpatient Clinic'  },
-  [-5]: { kind: 'submitted', pattern: [true, true, true, true, true, true,  false],  hoursPerDay: 10.0, rotation: 'ICU'                },
-  [-6]: { kind: 'submitted', pattern: [true, true, true, true, false, false, false], hoursPerDay: 7.5,  rotation: 'Consult Service'    },
-  // ── submitted — violation: no day off in 7-day period ────────────────────
-  [-7]: {
+  [-1]: { kind: 'unsubmitted', pattern: [true, true, false, false, false, false, false], hoursPerDay: 8.5, rotation: 'NICU / Internal Medicine', periodStartDayIndex: 0, partialDayCount: 3, inactiveDays: [2] },
+  // ── submitted — showcase week: violation (Mon >24h), Vacation (Tue), Away Conference (Wed), normal shift (Fri)
+  [-2]: {
+    kind: 'submitted',
+    pattern: [true, false, false, false, true, false, false],
+    hoursPerDay: 8.5,
+    rotation: 'NICU / Internal Medicine',
+    violationDayIndices: [0],
+    perDayOverrides: { 0: { checkIn: '06:00', checkOut: '08:30', totalHours: 26.5 } },
+    absenceDays: { 1: 'Vacation', 2: 'Away Conference' },
+  },
+  // ── p1: NICU / Internal Medicine (Apr 28 – May 25) — over 80h/week avg ────
+  // Mon–Sat with 14.75h/day (hoursPerDay >12 → isLongWeek) ≈ 82h/week
+  [-3]: { kind: 'submitted', pattern: [true, true, true, true, true, true, false], hoursPerDay: 13, rotation: 'NICU / Internal Medicine', hasBreakViolation: true,
+    submissionNotes: [{ message: 'Less than 14h rest after 24h call on Thu', reason: 'Continuity of Care', comment: 'Patient was critically ill post-procedure and required direct handoff to ensure safe transition of care.' }],
+  },
+  [-4]: { kind: 'submitted', pattern: [true, true, true, true, true, true, false], hoursPerDay: 13, rotation: 'NICU / Internal Medicine' },
+  // ── p2: Night Float (Mar 31 – Apr 27) ────────────────────────────────────
+  // Apr 20–26: all 7 days, no day off violation
+  [-5]: {
     kind: 'submitted',
     pattern: [true, true, true, true, true, true, true],
-    hoursPerDay: 8.5,
+    hoursPerDay: 10.0,
     rotation: 'Night Float',
     violationDayIndices: [0, 1, 2, 3, 4, 5, 6],
     violationNote: 'No day off in a 7-day period — ACGME requires at least 1 day off per week',
+    submissionNotes: [{ message: 'No day off in 7-day period — ACGME requires at least 1 day off', reason: 'Clinical Volume', comment: 'Night float census was at capacity all week. Scheduled day off was covered by a colleague who called in sick.' }],
   },
-  // ── submitted — normal weeks ──────────────────────────────────────────────
-  [-8]: { kind: 'submitted', pattern: [true, true, true, false, true, false, false], hoursPerDay: 8.0,  rotation: 'Outpatient Clinic'  },
-  [-9]: { kind: 'submitted', pattern: [true, true, true, true, true, false, false],  hoursPerDay: 9.5,  rotation: 'Internal Medicine'  },
+  // Apr 13–19: normal Night Float week
+  [-6]: { kind: 'submitted', pattern: [true, true, true, true, true, true, true], hoursPerDay: 10.0, rotation: 'Night Float' },
+  // Apr 6–12: 30h shift on Mon — violation
+  [-7]: {
+    kind: 'submitted',
+    pattern: [true, true, true, true, true, true, true],
+    hoursPerDay: 10.0,
+    rotation: 'Night Float',
+    violationDayIndices: [0],
+    perDayOverrides: { 0: { checkIn: '06:00', checkOut: '12:00', totalHours: 30 } },
+    submissionNotes: [{ message: 'Shift on Mon exceeded 28h continuous duty', reason: 'Clinical Volume', comment: 'Unexpected surge in admissions overnight. Senior resident was unavailable and I could not leave until all patients were stabilized.' }],
+  },
+  // Mar 30 – Apr 5: 29h shift on Mon — violation (Week of 7 Apr context date is the Monday of this week)
+  [-8]: {
+    kind: 'submitted',
+    pattern: [true, true, true, true, true, true, true],
+    hoursPerDay: 10.0,
+    rotation: 'Night Float',
+    violationDayIndices: [0],
+    perDayOverrides: { 0: { checkIn: '06:00', checkOut: '11:00', totalHours: 29 } },
+    submissionNotes: [{ message: 'Shift on Mon exceeded 24h continuous duty', reason: 'Dictation/Documentation', comment: 'Multiple complex admissions required extended documentation before sign-out could be completed.' }],
+  },
+  // Mar 23–29: normal Night Float week
+  [-9]: { kind: 'submitted', pattern: [true, true, true, true, true, true, true], hoursPerDay: 10.0, rotation: 'Night Float' },
+  // ── absence scenarios (p3: Internal Medicine) ─────────────────────────────
+  // Standard approved absence (Vacation): absence card shown, add-entry suppressed
+  [-10]: { kind: 'unsubmitted', pattern: [true, true, false, true, true, false, false], hoursPerDay: 9.0, rotation: 'Internal Medicine', absenceDays: { 2: 'Vacation' } },
+  // Away Conference: absence card shown, add-entry still available that day
+  [-11]: { kind: 'unsubmitted', pattern: [true, true, false, true, true, false, false], hoursPerDay: 9.0, rotation: 'Internal Medicine', absenceDays: { 2: 'Away Conference' } },
+  // Week of Mar 9: 29h shift on Mon — p3 violation
+  [-12]: {
+    kind: 'submitted',
+    pattern: [true, true, true, true, true, false, false],
+    hoursPerDay: 9.0,
+    rotation: 'Internal Medicine',
+    violationDayIndices: [0],
+    perDayOverrides: { 0: { checkIn: '06:00', checkOut: '11:00', totalHours: 29 } },
+  },
+  // Week of Mar 2: completes p3 (Mar 3–8 fall in Internal Medicine period)
+  [-13]: { kind: 'submitted', pattern: [true, true, true, true, true, false, false], hoursPerDay: 9.0, rotation: 'Internal Medicine' },
+  // ── p4: Emergency Medicine (Feb 3 – Mar 2) ───────────────────────────────
+  [-14]: { kind: 'submitted', pattern: [true, true, true, true, true, false, false], hoursPerDay: 9.0, rotation: 'Emergency Medicine' },
+  [-15]: { kind: 'submitted', pattern: [true, true, true, true, true, false, false], hoursPerDay: 9.0, rotation: 'Emergency Medicine' },
+  [-16]: { kind: 'submitted', pattern: [true, true, true, true, true, false, false], hoursPerDay: 9.0, rotation: 'Emergency Medicine' },
+  [-17]: { kind: 'submitted', pattern: [true, true, true, true, true, false, false], hoursPerDay: 9.0, rotation: 'Emergency Medicine' },
+};
+
+// Current Thu-start period: 3 days logged (Thu/Fri/Sat), 84h total → potential violation
+// pattern is Mon-indexed; Thu=3, Fri=4, Sat=5
+const CURRENT_PERIOD_SCENARIO: ScenarioDef = {
+  kind: 'unsubmitted',
+  pattern: [false, false, false, true, true, true, false],
+  hoursPerDay: 28,
+  rotation: 'NICU / Internal Medicine',
+  periodStartDayIndex: 3,
+  weeklyHoursOverride: 84,
+  // Jun 1 (Mon = dayIdx 0): standard approved absence — add-entry suppressed
+  // Jun 2 (Tue = dayIdx 1): Away Conference — add-entry retained
+  absenceDays: { 0: 'Vacation', 1: 'Away Conference' },
 };
 
 // Generate read-only demo entries for past scenario weeks
@@ -393,35 +476,66 @@ const DEMO_ASSIGNMENTS = ['Inpatient Ward', 'ICU', 'Outpatient Clinic', 'Emergen
 function generateScenarioEntries(weekMondayISO: string, scenario: ScenarioDef): WorkEntry[] {
   const weekStart = new Date(weekMondayISO);
   const ps = scenario.periodStartDayIndex ?? 0;
-  return scenario.pattern.flatMap((logged, dayIdx): WorkEntry[] => {
+
+  const workEntries = scenario.pattern.flatMap((logged, dayIdx): WorkEntry[] => {
     if (!logged) return [];
-    // Map calendar-indexed dayIdx (Mon=0) to its position within the period
     const periodPos = (dayIdx - ps + 7) % 7;
     const day = new Date(weekStart);
     day.setDate(weekStart.getDate() + ps + periodPos);
     const dateStr = day.toLocaleDateString();
-    const isLongWeek   = scenario.hoursPerDay > 12;
-    const isCrossNight = isLongWeek && dayIdx === 3;
-    const checkIn  = isCrossNight ? '05:00' : isLongWeek ? '06:00' : '07:00';
-    const checkOut = isCrossNight ? '04:00' : isLongWeek ? '20:45' : '15:30';
+    const override = scenario.perDayOverrides?.[dayIdx];
+    let checkIn: string, checkOut: string, totalHours: number;
+    if (override) {
+      checkIn = override.checkIn; checkOut = override.checkOut; totalHours = override.totalHours;
+    } else {
+      const isLongWeek   = scenario.hoursPerDay > 12;
+      const isCrossNight = isLongWeek && dayIdx === 3;
+      checkIn  = isCrossNight ? '05:00' : isLongWeek ? '06:00' : '07:00';
+      checkOut = isCrossNight ? '04:00' : isLongWeek ? '20:45' : '15:30';
+      totalHours = calculateTotalHours(checkIn, checkOut);
+    }
     return [{
       id: `demo-${weekMondayISO}-${dayIdx}`,
       date: dateStr,
       weekOf: weekMondayISO,
-      rotation: 'Internal Medicine',
+      rotation: scenario.rotation ?? 'Internal Medicine',
       assignment: DEMO_ASSIGNMENTS[dayIdx % DEMO_ASSIGNMENTS.length],
       checkInTime: checkIn,
       checkOutTime: checkOut,
-      totalHours: calculateTotalHours(checkIn, checkOut),
+      totalHours,
       submitted: scenario.kind === 'submitted',
       location: 'Main Hospital',
       shiftType: 'Standard',
       isDayOff: false,
     }];
   });
+
+  const absenceEntries: WorkEntry[] = Object.entries(scenario.absenceDays ?? {}).map(([dayIdxStr, absenceType]) => {
+    const dayIdx = parseInt(dayIdxStr);
+    const periodPos = (dayIdx - ps + 7) % 7;
+    const day = new Date(weekStart);
+    day.setDate(weekStart.getDate() + ps + periodPos);
+    return {
+      id: `demo-absence-${weekMondayISO}-${dayIdx}`,
+      date: day.toLocaleDateString(),
+      weekOf: weekMondayISO,
+      rotation: scenario.rotation ?? '',
+      assignment: absenceType,
+      checkInTime: '',
+      checkOutTime: '',
+      totalHours: 0,
+      submitted: scenario.kind === 'submitted',
+      location: '',
+      shiftType: 'Approved',
+      isDayOff: true,
+      absenceType,
+    };
+  });
+
+  return [...workEntries, ...absenceEntries];
 }
 
-function MultiWeekCalendar({ workEntries, todayStr, windowAnchorMonday, selectedWeekMonday, selectedPeriodOverride, onSelectWeek, rowCount = 4, currentPeriodStartDayIndex = 0 }: {
+function MultiWeekCalendar({ workEntries, todayStr, windowAnchorMonday, selectedWeekMonday, selectedPeriodOverride, onSelectWeek, rowCount = 4, currentPeriodStartDayIndex = 0, psFilter }: {
   workEntries: WorkEntry[];
   todayStr: string;
   windowAnchorMonday: string;
@@ -430,6 +544,7 @@ function MultiWeekCalendar({ workEntries, todayStr, windowAnchorMonday, selected
   onSelectWeek: (weekMondayISO: string, periodStartOverride?: number, partialDayCount?: number) => void;
   rowCount?: number;
   currentPeriodStartDayIndex?: number;  // 0=Mon…6=Sun
+  psFilter?: number;  // when set in expanded mode, show only rows with this periodStartDayIndex
 }) {
   const DOW_BASE = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const todayMondayISO = getMondayOfWeek(new Date());
@@ -506,7 +621,10 @@ function MultiWeekCalendar({ workEntries, todayStr, windowAnchorMonday, selected
       });
     } else if (isCurrentWeek) {
       scenarioKind = 'current';
-      dotKinds = Array(7).fill('empty' as DotKind);
+      dotKinds = Array.from({ length: 7 }, (_, i): DotKind => {
+        const origIdx = (periodStartDayIndex + i) % 7;
+        return CURRENT_PERIOD_SCENARIO.pattern[origIdx] ? 'logged' : 'empty';
+      });
     } else if (weekOffset < 0 && PAST_SCENARIOS[weekOffset]) {
       const sc = PAST_SCENARIOS[weekOffset];
       scenarioKind = sc.kind;
@@ -549,14 +667,14 @@ function MultiWeekCalendar({ workEntries, todayStr, windowAnchorMonday, selected
   };
 
   const SCENARIO_LABEL: Record<string, { text: string; color: string; bg: string } | null> = {
-    submitted:   { text: 'Submitted', color: '#000000', bg: '#dcfce7' },
-    unsubmitted: null,
-    current:     null,
+    submitted:   { text: 'Submitted',   color: '#374151', bg: '#dcfce7' },
+    unsubmitted: { text: 'Unsubmitted', color: '#374151', bg: '#fef3c7' },
+    current:     { text: 'Unsubmitted', color: '#374151', bg: '#fef3c7' },
     'no-entry':  null,
   };
 
   // ── Render a single week row ───────────────────────────────────────────────
-  function renderWeekRow(week: typeof weeksData[number], wi: number) {
+  function renderWeekRow(week: typeof weeksData[number], wi: number, seenMonthKeys?: Set<string>) {
     const scenLabel = SCENARIO_LABEL[week.scenarioKind];
     let btnBg     = 'transparent';
     let btnBorder = '1.5px solid transparent';
@@ -591,27 +709,31 @@ function MultiWeekCalendar({ workEntries, todayStr, windowAnchorMonday, selected
         <div className="flex items-center">
           <div className="flex-1 grid grid-cols-7">
             {week.days.slice(0, week.partialDayCount).map((day, di) => {
-              const dateStr = day.toLocaleDateString();
-              const isToday = dateStr === todayStr;
-              const kind    = week.dotKinds[di];
+              const dateStr  = day.toLocaleDateString();
+              const isToday  = dateStr === todayStr;
+              const kind     = week.dotKinds[di];
+              const monthKey = `${day.getFullYear()}-${day.getMonth()}`;
+              const showMonth = seenMonthKeys && (!seenMonthKeys.has(monthKey) || day.getDate() === 1);
+              if (seenMonthKeys) seenMonthKeys.add(monthKey);
+              const monthAbbr = showMonth ? day.toLocaleDateString('en-GB', { month: 'short' }) : '';
               return (
-                <div key={di} className="flex flex-col items-center gap-1 py-1.5">
+                <div key={di} className="flex flex-col items-center py-1.5" style={{ gap: 2 }}>
+                  <span style={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: '#94a3b8', lineHeight: 1, minHeight: 9 }}>
+                    {monthAbbr}
+                  </span>
                   <div
                     className="w-7 h-7 rounded-full flex items-center justify-center text-xs"
                     style={isToday ? { background: '#275a90' } : {}}
                   >
                     <span style={{
-                      color:      isToday            ? '#ffffff'
-                                : week.isSelected    ? '#1b3950'
-                                : week.isCurrentWeek ? '#275a90'
-                                : '#000000',
-                      fontWeight: isToday || week.isSelected || week.isCurrentWeek ? 600 : 400,
+                      color:      isToday ? '#ffffff' : showMonth && !isToday ? '#275a90' : '#000000',
+                      fontWeight: isToday || week.isSelected || week.isCurrentWeek || showMonth ? 600 : 400,
                     }}>
                       {day.getDate()}
                     </span>
                   </div>
-                  {kind === 'sub-off'
-                    ? <div className="w-3 h-0.5 rounded-full bg-slate-200" />
+                  {(kind === 'sub-off' || kind === 'empty')
+                    ? <div style={{ width: 6, height: 6, borderRadius: '50%', border: '1.5px solid #6b7280', background: 'transparent' }} />
                     : <div className={`w-1.5 h-1.5 rounded-full ${DOT_CLS[kind]}`} />
                   }
                 </div>
@@ -622,23 +744,22 @@ function MultiWeekCalendar({ workEntries, todayStr, windowAnchorMonday, selected
             ))}
           </div>
 
-          <div className="flex flex-col items-end justify-center pr-2 pl-1 gap-0.5 shrink-0" style={{ width: 84 }}>
-            {scenLabel && (
-              <span
-                className="text-xs px-1.5 py-0.5 rounded-full whitespace-nowrap"
-                style={{ color: scenLabel.color, background: scenLabel.bg, fontWeight: 600 }}
-              >
-                {scenLabel.text}
-              </span>
-            )}
-            {isPastUnsubmitted && (
-              <span
-                className="text-xs px-1.5 py-0.5 rounded-full whitespace-nowrap"
-                style={{ color: '#000000', background: '#fef3c7', fontWeight: 600 }}
-              >
-                Unsubmitted
-              </span>
-            )}
+          <div className="flex flex-col items-end justify-center pr-2 pl-1 gap-0.5 shrink-0" style={{ width: 104 }}>
+            <div className="flex items-center gap-1">
+              {week.weekOffset < -3 && (
+                <svg width={9} height={13} viewBox="0 0 12 17" fill="none" style={{ opacity: 0.45, flexShrink: 0 }}>
+                  <path d="M3 4V6H9V4C9 2.34375 7.65625 1 6 1C4.34375 1 3 2.34375 3 4ZM2 6V4C2 1.79063 3.79063 0 6 0C8.20937 0 10 1.79063 10 4V6C11.1031 6 12 6.89688 12 8V15C12 16.1031 11.1031 17 10 17H2C0.896875 17 0 16.1031 0 15V8C0 6.89688 0.896875 6 2 6ZM1 8V15C1 15.5531 1.44687 16 2 16H10C10.5531 16 11 15.5531 11 15V8C11 7.44687 10.5531 7 10 7H2C1.44687 7 1 7.44687 1 8Z" fill="#334041" />
+                </svg>
+              )}
+              {scenLabel && (
+                <span
+                  className="text-xs px-1.5 py-0.5 rounded-full whitespace-nowrap"
+                  style={{ color: scenLabel.color, background: scenLabel.bg, fontWeight: 600 }}
+                >
+                  {scenLabel.text}
+                </span>
+              )}
+            </div>
             <ChevronRight
               className="w-3 h-3"
               style={{ color: week.isSelected ? '#275a90' : '#d1d5db' }}
@@ -656,12 +777,11 @@ function MultiWeekCalendar({ workEntries, todayStr, windowAnchorMonday, selected
   function renderDowHeader(ps: number) {
     const dow = dowFrom(ps);
     return (
-      <div className="grid grid-cols-7 mb-0.5" style={{ paddingRight: 84 }}>
+      <div className="grid grid-cols-7 mb-0.5" style={{ paddingRight: 104 }}>
         {dow.map((d, di) => (
           <div key={d} className="flex justify-center">
             <span
-              className="text-xs"
-              style={{ color: di === 0 ? PILL.color : '#475569', fontWeight: di === 0 ? 600 : 400 }}
+              style={{ fontSize: 13, color: di === 0 ? PILL.color : '#475569', fontWeight: di === 0 ? 600 : 400 }}
             >
               {d}
             </span>
@@ -703,47 +823,84 @@ function MultiWeekCalendar({ workEntries, todayStr, windowAnchorMonday, selected
     return [week];
   });
 
-  // ── Collapsed (single row) ─────────────────────────────────────────────────
+  // Helper: find the selected row index in allRows
+  const findSelIdx = () => {
+    const idx = selectedPeriodOverride !== null
+      ? allRows.findIndex(w => w.weekMondayISO === selectedWeekMonday && w.periodStartDayIndex === selectedPeriodOverride)
+      : allRows.findIndex(w => w.weekMondayISO === selectedWeekMonday && w.partialDayCount === 7);
+    const resolved = idx >= 0 ? idx : allRows.findIndex(w => w.isCurrentWeek);
+    return resolved >= 0 ? resolved : allRows.length - 2;
+  };
+
+  // ── Collapsed: 1 row — selected week only ─────────────────────────────────
   if (rowCount === 1) {
-    // Show the row that matches the current selection (respecting period override).
-    const week = selectedPeriodOverride !== null
-      ? (allRows.find(w => w.weekMondayISO === selectedWeekMonday && w.periodStartDayIndex === selectedPeriodOverride)
-          ?? allRows.find(w => w.isCurrentWeek)
-          ?? allRows[allRows.length - 1])
-      : (allRows.find(w => w.weekMondayISO === selectedWeekMonday && w.partialDayCount === 7)
-          ?? allRows.find(w => w.isCurrentWeek)
-          ?? allRows[allRows.length - 1]);
+    const safeIdx = findSelIdx();
+    const selRow = allRows[safeIdx];
     return (
       <div>
-        {renderDowHeader(week.periodStartDayIndex)}
-        {renderWeekRow(week, 0)}
+        {renderDowHeader(selRow.periodStartDayIndex)}
+        {renderWeekRow(selRow, 0, new Set())}
+      </div>
+    );
+  }
+
+  // ── 3-row: prev / selected / next, selected week centered ─────────────────
+  if (rowCount === 3) {
+    const safeIdx = findSelIdx();
+    const selRow  = allRows[safeIdx];
+    const prevRow = safeIdx > 0 ? allRows[safeIdx - 1] : undefined;
+    const nextRow = safeIdx < allRows.length - 1 ? allRows[safeIdx + 1] : undefined;
+
+    // Group by periodStartDayIndex so each period gets its own DOW header row.
+    const visible3 = [prevRow, selRow, nextRow].filter((r): r is WeekRow => !!r);
+    type Row3Group = { ps: number; rows: WeekRow[] };
+    const groups3: Row3Group[] = [];
+    for (const row of visible3) {
+      const last = groups3[groups3.length - 1];
+      if (last && last.ps === row.periodStartDayIndex) { last.rows.push(row); }
+      else { groups3.push({ ps: row.periodStartDayIndex, rows: [row] }); }
+    }
+    const monthKeys = new Set<string>();
+    return (
+      <div>
+        {groups3.map((g, gi) => (
+          <div key={gi} className={gi > 0 ? 'mt-2' : ''}>
+            {renderDowHeader(g.ps)}
+            {g.rows.map((row, ri) => renderWeekRow(row, ri, monthKeys))}
+          </div>
+        ))}
       </div>
     );
   }
 
   // ── Expanded: group contiguous rows by periodStartDayIndex ────────────────
+  const visibleRows = psFilter !== undefined
+    ? allRows.filter(r => r.periodStartDayIndex === psFilter)
+    : allRows;
+
   type WeekGroup = { ps: number; weeks: Array<{ week: WeekRow; origIdx: number }> };
   const periodGroups: WeekGroup[] = [];
-  for (let i = 0; i < allRows.length; i++) {
-    const week = allRows[i];
+  for (let i = 0; i < visibleRows.length; i++) {
+    const week = visibleRows[i];
     const last = periodGroups[periodGroups.length - 1];
     if (last && last.ps === week.periodStartDayIndex) {
-      last.weeks.push({ week, origIdx: i });
+      last.weeks.push({ week, origIdx: allRows.indexOf(week) });
     } else {
-      periodGroups.push({ ps: week.periodStartDayIndex, weeks: [{ week, origIdx: i }] });
+      periodGroups.push({ ps: week.periodStartDayIndex, weeks: [{ week, origIdx: allRows.indexOf(week) }] });
     }
   }
 
   return (
     <div>
-      {periodGroups.map((group, gi) => {
-        return (
+      {(() => {
+        const monthKeys = new Set<string>();
+        return periodGroups.map((group, gi) => (
           <div key={gi} className={gi > 0 ? 'mt-2' : ''}>
             {renderDowHeader(group.ps)}
-            {group.weeks.map(({ week, origIdx }) => renderWeekRow(week, origIdx))}
+            {group.weeks.map(({ week, origIdx }) => renderWeekRow(week, origIdx, monthKeys))}
           </div>
-        );
-      })}
+        ));
+      })()}
 
       
     </div>
@@ -770,18 +927,16 @@ function SuggestedCard({
   const [localHoursType,  setLocalHoursType]  = useState(template.shiftType ?? 'Standard');
   const [localCheckIn,    setLocalCheckIn]    = useState(template.checkInTime);
   const [localCheckOut,   setLocalCheckOut]   = useState(template.checkOutTime);
-  const [overlapError,    setOverlapError]    = useState<string | null>(null);
+  const [localNextDay,    setLocalNextDay]     = useState(false);
+  const [overlapError,    setOverlapError]     = useState<string | null>(null);
+  const [isEditing,       setIsEditing]        = useState(false);
 
-  const handleAssignmentChange = (id: string) => {
-    setLocalAssignment(id);
-    const sites = getSitesForAssignment(id);
-    if (!sites.includes(localSite)) setLocalSite(sites[0]);
-    const types = getWorkHoursTypesForAssignment(id);
-    if (!types.includes(localHoursType)) setLocalHoursType(types[0]);
+  const totalHours = calculateTotalHours(localCheckIn, localCheckOut) + (localNextDay ? 24 : 0);
+
+  const fmt12 = (t: string) => {
+    const [h, m] = t.split(':').map(Number);
+    return `${h % 12 || 12}:${String(m).padStart(2,'0')} ${h >= 12 ? 'PM' : 'AM'}`;
   };
-
-  const crossMidnight = isCrossMidnight(localCheckIn, localCheckOut);
-  const totalHours    = calculateTotalHours(localCheckIn, localCheckOut);
 
   const handleConfirm = () => {
     const conflict = detectOverlap(localCheckIn, localCheckOut, existingDayEntries);
@@ -799,98 +954,165 @@ function SuggestedCard({
     });
   };
 
-  const styledSelectWrap: React.CSSProperties = { position: 'relative', width: '100%' };
-  const styledSelect: React.CSSProperties = {
-    width: '100%', height: 32, paddingLeft: 10, paddingRight: 28,
-    background: '#ffffff', border: '1px solid #d1d5db',
-    borderRadius: 10, fontSize: 12, color: '#111827',
-    cursor: 'pointer', appearance: 'none', outline: 'none',
-    boxSizing: 'border-box', transition: 'border-color 0.1s',
-  };
-
   return (
-    <div className="rounded-xl border border-slate-200 bg-white shadow-sm" style={{ overflow: 'visible' }}>
-      <div className="px-3.5 pt-3 pb-2.5">
-        {/* Header — "Suggested Entry" + optional "1 of 2" badge */}
-        <div className="flex items-center justify-between mb-2.5">
-          <p className="text-xs font-medium uppercase tracking-wide" style={{ color: '#000000' }}>
-            Suggested Entry
-          </p>
-          {totalSuggestions > 1 && (
-            <span className="text-xs px-1.5 py-0.5 rounded-full bg-[#e3f0fd] font-semibold" style={{ color: '#275a90' }}>
-              {suggestionIndex + 1} of {totalSuggestions}
+    <>
+      {/* Preview card — dashed blue border + tinted bg to distinguish from confirmed entries */}
+      <div className="rounded-2xl overflow-hidden" style={{ background: '#f0f7ff', border: '1.5px dashed #94bfe8' }}>
+        <div className="p-3">
+          {/* Suggested label + counter */}
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: '#275a90', letterSpacing: '0.06em' }}>
+              Suggested
             </span>
-          )}
-        </div>
+            {totalSuggestions > 1 && (
+              <span className="text-xs px-1.5 py-0.5 rounded-full bg-[#e3f0fd] font-semibold" style={{ color: '#275a90' }}>
+                {suggestionIndex + 1} of {totalSuggestions}
+              </span>
+            )}
+          </div>
 
-        {/* Assignment */}
-        <div className="mb-3">
-          <p className="text-sm mb-1.5" style={{ color: '#6b7280' }}>Assignment</p>
-          <AssignmentDropdown value={localAssignment} onChange={handleAssignmentChange} />
-        </div>
-        {/* Site */}
-        <div className="mb-3">
-          <p className="text-sm mb-1.5" style={{ color: '#6b7280' }}>Site</p>
-          <div style={styledSelectWrap}>
-            <select value={localSite} onChange={e => setLocalSite(e.target.value)} style={styledSelect}>
-              {getSitesForAssignment(localAssignment).map(s => <option key={s} value={s}>{s}</option>)}
-            </select>
-            <ChevronDown style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', width: 13, height: 13, color: '#6b7280', pointerEvents: 'none' }} />
+          {/* Row 1: assignment + hours */}
+          <div className="flex items-center justify-between mb-1.5">
+            <p className="text-sm font-semibold truncate pr-2" style={{ color: '#000000' }}>
+              {getAssignmentLabel(localAssignment)}
+            </p>
+            <span className="text-sm font-semibold shrink-0" style={{ color: '#000000' }}>
+              {parseFloat(totalHours.toFixed(1))}h
+            </span>
           </div>
-        </div>
-        {/* Hours Type */}
-        <div className="mb-3">
-          <p className="text-sm mb-1.5" style={{ color: '#6b7280' }}>Hours Type</p>
-          <div style={styledSelectWrap}>
-            <select value={localHoursType} onChange={e => setLocalHoursType(e.target.value)} style={styledSelect}>
-              {getWorkHoursTypesForAssignment(localAssignment).map(t => <option key={t} value={t}>{t}</option>)}
-            </select>
-            <ChevronDown style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', width: 13, height: 13, color: '#6b7280', pointerEvents: 'none' }} />
-          </div>
-        </div>
-        {/* Time */}
-        <div className="space-y-1.5">
-          <span className="text-sm" style={{ color: '#000000' }}>Time</span>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <p className="text-sm text-slate-600 mb-1">From</p>
-              <TimeInput12 value={localCheckIn} onChange={v => { setLocalCheckIn(v); setOverlapError(null); }} className="w-full" />
+
+          {/* Row 2: location */}
+          {localSite && (
+            <div className="flex items-center gap-1 mb-1.5" style={{ fontSize: 13, color: '#64748b' }}>
+              <MapPin className="w-3 h-3 shrink-0" />
+              <span>{localSite}</span>
             </div>
-            <div>
-              <p className="text-sm text-slate-600 mb-1">
-                To {crossMidnight && <span className="text-xs bg-slate-100 text-slate-600 px-1 py-0.5 rounded font-semibold border border-slate-200">+1</span>}
-              </p>
-              <TimeInput12 value={localCheckOut} onChange={v => { setLocalCheckOut(v); setOverlapError(null); }} className="w-full" />
+          )}
+
+          {/* Row 3: shift type */}
+          {localHoursType && localHoursType !== 'Approved' && (
+            <div className="mb-1.5">
+              <span className="inline-block px-2 py-0.5 rounded-full" style={{ fontSize: 12, background: '#f1f5f9', color: '#475569' }}>
+                {localHoursType}
+              </span>
             </div>
+          )}
+
+          {/* Row 4: time range */}
+          <div className="flex items-center gap-1.5" style={{ fontSize: 13, color: '#64748b' }}>
+            <Clock className="w-3 h-3 shrink-0" />
+            <span>{fmt12(localCheckIn)} – {fmt12(localCheckOut)}{localNextDay ? ' +1' : ''}</span>
           </div>
-          <span className="text-sm tabular-nums" style={{ color: '#475569' }}>
-            {parseFloat(totalHours.toFixed(1))}h logged{crossMidnight ? ' · crosses midnight' : ''}
-          </span>
+
           {overlapError && (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg mt-1" style={{ background: '#fef2f2', border: '1px solid #fecaca' }}>
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg mt-2" style={{ background: '#fef2f2', border: '1px solid #fecaca' }}>
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: '#dc2626' }} />
               <p className="text-sm" style={{ color: '#374151' }}>{overlapError}</p>
             </div>
           )}
         </div>
+
+        {/* Action row: Dismiss / Edit / Confirm */}
+        {!isSubmitted && (
+          <div className="grid grid-cols-3 divide-x" style={{ borderTop: '1px solid #c5dff7', borderColor: '#c5dff7' }}>
+            <button onClick={onDismiss}
+              className="min-h-[48px] text-sm flex items-center justify-center gap-1 transition-colors"
+              style={{ color: '#6b7280', borderColor: '#c5dff7' }}
+              onMouseEnter={e => (e.currentTarget.style.background = '#e3f0fd')}
+              onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
+              <X className="w-3.5 h-3.5" /><span>Dismiss</span>
+            </button>
+            <button onClick={() => { setOverlapError(null); setIsEditing(true); }}
+              className="min-h-[48px] text-sm flex items-center justify-center gap-1 transition-colors"
+              style={{ color: '#374151', borderColor: '#c5dff7' }}
+              onMouseEnter={e => (e.currentTarget.style.background = '#e3f0fd')}
+              onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
+              <Pencil className="w-3.5 h-3.5" /><span>Edit</span>
+            </button>
+            <button onClick={handleConfirm}
+              className="min-h-[48px] text-sm font-semibold flex items-center justify-center gap-1 transition-colors"
+              style={{ color: '#275a90', borderColor: '#c5dff7' }}
+              onMouseEnter={e => (e.currentTarget.style.background = '#e3f0fd')}
+              onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
+              <Check className="w-3.5 h-3.5" /><span>Confirm</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Action row */}
-      {!isSubmitted && (
-        <div className="border-t border-slate-100 grid grid-cols-2 divide-x divide-slate-100">
-          <button onClick={onDismiss} className="py-2.5 text-xs hover:bg-slate-50 active:bg-slate-100 transition-colors flex items-center justify-center gap-1" style={{ color: '#000000' }}>
-            <X className="w-3 h-3" /><span>Dismiss</span>
-          </button>
-          <button
-            onClick={handleConfirm}
-            className="py-2.5 text-xs font-semibold flex items-center justify-center gap-1 hover:bg-[#e3f0fd]/60 active:bg-[#e3f0fd] transition-colors"
-            style={{ color: '#275a90' }}
-          >
-            <Check className="w-3.5 h-3.5" /><span>Confirm</span>
-          </button>
-        </div>
+      {/* Edit drawer — bottom sheet */}
+      {isEditing && createPortal(
+        <div
+          className="absolute inset-0 z-50 flex flex-col justify-end"
+          style={{ background: 'rgba(0,0,0,0.3)' }}
+          onClick={e => { if (e.target === e.currentTarget) setIsEditing(false); }}
+        >
+          <div className="bg-white rounded-t-2xl flex flex-col" style={{ maxHeight: '90%' }}>
+            {/* Drag handle */}
+            <div className="flex justify-center pt-3 pb-1 shrink-0">
+              <div className="w-8 h-1 rounded-full bg-slate-200" />
+            </div>
+            {/* Header */}
+            <div className="flex items-center justify-between px-4 py-3 shrink-0">
+              <p className="text-base font-semibold" style={{ color: '#000000' }}>Edit Suggestion</p>
+              <button onClick={() => setIsEditing(false)}
+                className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-100 transition-colors">
+                <X className="w-4 h-4 text-slate-400" />
+              </button>
+            </div>
+            {/* Form */}
+            <div className="px-4 pb-2 space-y-4 overflow-y-auto flex-1">
+              <CheckInSelectionForm
+                assignment={localAssignment} site={localSite} workHoursType={localHoursType}
+                onAssignmentChange={id => { setLocalAssignment(id); setLocalSite(''); setLocalHoursType(''); }}
+                onSiteChange={setLocalSite}
+                onWorkHoursTypeChange={setLocalHoursType}
+              />
+              <div>
+                <p className="text-sm mb-2" style={{ color: '#111827', fontWeight: 500 }}>Time</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <p className="text-sm mb-1.5" style={{ color: '#6b7280' }}>Start</p>
+                    <TimeInput12 value={localCheckIn} onChange={setLocalCheckIn} className="w-full" />
+                  </div>
+                  <div>
+                    <p className="text-sm mb-1.5" style={{ color: '#6b7280' }}>End</p>
+                    <TimeInput12 value={localCheckOut} onChange={setLocalCheckOut} className="w-full" />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between mt-2 py-2 pl-2 -mr-1">
+                  <div className="flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 shrink-0" style={{ color: '#9ca3af' }} />
+                    <span className="text-sm tabular-nums" style={{ color: '#6b7280' }}>
+                      Duration: <span style={{ color: '#111827' }}>{parseFloat(totalHours.toFixed(1))}h</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0 cursor-pointer select-none"
+                    onClick={() => setLocalNextDay(v => !v)}>
+                    <div className="relative rounded-full transition-colors"
+                      style={{ width: 36, height: 20, background: localNextDay ? '#275a90' : '#dfe2e2' }}>
+                      <div className="absolute top-0.5 rounded-full transition-all"
+                        style={{ width: 16, height: 16, background: localNextDay ? '#ffffff' : '#869597', left: localNextDay ? 18 : 2 }} />
+                    </div>
+                    <span className="text-sm" style={{ color: '#334041' }}>Next day</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            {/* Apply footer */}
+            <div className="px-4 pt-3 pb-6 border-t border-slate-100 shrink-0">
+              <button
+                onClick={() => setIsEditing(false)}
+                className="w-full py-3.5 rounded-xl text-white font-semibold text-sm"
+                style={{ background: '#1b3950' }}>
+                Apply
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.getElementById('mobile-frame-container') ?? document.body
       )}
-    </div>
+    </>
   );
 }
 
@@ -929,28 +1151,32 @@ export function WeeklySubmit({
   const hasPartialAtCurrentPeriod = !!(PAST_SCENARIOS[CURRENT_PERIOD_MON_OFFSET]?.partialDayCount);
   const DEFAULT_ANCHOR = hasPartialAtCurrentPeriod ? CURRENT_PERIOD_MON_OFFSET + 1 : CURRENT_PERIOD_MON_OFFSET;
   const [windowAnchorOffset, setWindowAnchorOffset] = useState(DEFAULT_ANCHOR);
+  const [expandedPageIndex,  setExpandedPageIndex]  = useState(0);
   const [detailWeekOffset,      setDetailWeekOffset]      = useState(CURRENT_PERIOD_MON_OFFSET);
   const [detailPeriodOverride,  setDetailPeriodOverride]  = useState<number | null>(null);
   const [detailPartialDayCount, setDetailPartialDayCount] = useState(7);
   const [showExpandedCalendar, setShowExpandedCalendar] = useState(false);
+  const [activeTab, setActiveTab] = useState<'log-hours' | 'review-period'>('log-hours');
 
   // Add form
   const [addingEntryForDay,    setAddingEntryForDay]    = useState<string | null>(null);
   const [addFormAssignment,    setAddFormAssignment]    = useState(DEFAULT_ASSIGNMENT);
   const [addFormSite,          setAddFormSite]          = useState(DEFAULT_SITE);
   const [addFormWorkHoursType, setAddFormWorkHoursType] = useState(DEFAULT_HOURS_TYPE);
-  const [addFormCheckIn,       setAddFormCheckIn]       = useState('09:00');
-  const [addFormCheckOut,      setAddFormCheckOut]      = useState('17:00');
-  const [addFormOverlapError,  setAddFormOverlapError]  = useState<string | null>(null);
+  const [addFormCheckIn,          setAddFormCheckIn]          = useState('09:00');
+  const [addFormCheckOut,         setAddFormCheckOut]         = useState('17:00');
+  const [addFormCheckOutNextDay,  setAddFormCheckOutNextDay]  = useState(false);
+  const [addFormOverlapError,     setAddFormOverlapError]     = useState<string | null>(null);
 
   // Edit form
   const [editingEntryId,        setEditingEntryId]        = useState<string | null>(null);
   const [editFormAssignment,    setEditFormAssignment]    = useState(DEFAULT_ASSIGNMENT);
   const [editFormSite,          setEditFormSite]          = useState(DEFAULT_SITE);
   const [editFormWorkHoursType, setEditFormWorkHoursType] = useState(DEFAULT_HOURS_TYPE);
-  const [editFormCheckIn,       setEditFormCheckIn]       = useState('09:00');
-  const [editFormCheckOut,      setEditFormCheckOut]      = useState('17:00');
-  const [editFormRotation,      setEditFormRotation]      = useState(currentRotation);
+  const [editFormCheckIn,          setEditFormCheckIn]          = useState('09:00');
+  const [editFormCheckOut,         setEditFormCheckOut]         = useState('17:00');
+  const [editFormCheckOutNextDay,  setEditFormCheckOutNextDay]  = useState(false);
+  const [editFormRotation,         setEditFormRotation]         = useState(currentRotation);
 
   // Per-suggestion tracking (key: `${dateStr}-${suggestionIndex}`)
   const [dismissedSuggestions, setDismissedSuggestions] = useState<Set<string>>(new Set());
@@ -964,9 +1190,10 @@ export function WeeklySubmit({
   const [showNotesModal,          setShowNotesModal]          = useState(false);
   const [programCoordinatorNotes, setProgramCoordinatorNotes] = useState('');
   const [showNoteInput,           setShowNoteInput]           = useState(false);
-  const [violationReason,         setViolationReason]         = useState('');
-  const [violationComment,        setViolationComment]        = useState('');
+  const [violationResponses,      setViolationResponses]      = useState<Record<number, { reason: string; comment: string }>>({});
+  const [applyAllActive,          setApplyAllActive]          = useState(false);
   const [attestationChecked,      setAttestationChecked]      = useState(false);
+  const [submittedEmptyWeeks,     setSubmittedEmptyWeeks]     = useState<Set<string>>(new Set());
 
   const todayDateString = new Date().toLocaleDateString();
 
@@ -976,6 +1203,21 @@ export function WeeklySubmit({
   const windowAnchorDate = new Date(today);
   windowAnchorDate.setDate(today.getDate() + windowAnchorOffset * 7);
   const windowAnchorMonday = getMondayOfWeek(windowAnchorDate);
+
+  // collapseAnchorMonday: anchor for the 3-row collapsed calendar.
+  // Set to detailWeekOffset+1 so weeksData covers [det-2, det-1, det, det+1]
+  // and we can display prev/selected/next rows.
+  const collapseAnchorDate = new Date(today);
+  collapseAnchorDate.setDate(today.getDate() + (detailWeekOffset + 1) * 7);
+  const collapseAnchorMonday = getMondayOfWeek(collapseAnchorDate);
+
+  // Expanded-mode period navigation:
+  // Page 0 = current Thu-start period, Page 1 = previous Mon-start period,
+  // Page 2+ = older Mon-start periods (anchor shifts back 4 weeks each time).
+  const expandedPsFilter    = expandedPageIndex === 0 ? CURRENT_PERIOD_START : 0;
+  const expandedAnchorOff   = expandedPageIndex <= 1 ? DEFAULT_ANCHOR : DEFAULT_ANCHOR - (expandedPageIndex - 1) * 4;
+  const expandedAnchorDate  = new Date(today); expandedAnchorDate.setDate(today.getDate() + expandedAnchorOff * 7);
+  const expandedAnchorMonday = getMondayOfWeek(expandedAnchorDate);
 
   // detailWeekMonday: the week whose entries are displayed in day-cards below
   const detailDate = new Date(today);
@@ -997,7 +1239,7 @@ export function WeeklySubmit({
   const weekAllEntries = workEntries.filter(e => e.weekOf === selectedWeekMonday);
   const weekDays       = generateWeekDays(selectedWeekMonday, weekAllEntries, detailPeriodStartDayIndex).slice(0, detailPartialDayCount);
   const totalWeekHours = weekEntries.reduce((s, e) => s + (e.totalHours || 0), 0);
-  const isSubmitted    = weekEntries.length > 0 && weekEntries.every(e => e.submitted);
+  const isSubmitted    = submittedEmptyWeeks.has(selectedWeekMonday) || (weekEntries.length > 0 && weekEntries.every(e => e.submitted));
   const daysLogged     = weekDays.filter(d => d.entries.length > 0).length;
   const entriesLogged  = weekEntries.length;
   const unloggedDays   = weekDays.filter(d => d.entries.length === 0);
@@ -1005,7 +1247,7 @@ export function WeeklySubmit({
   // ── Cross-midnight carryover map (built after displayWeekDays is known) ──
   // Computed in render below using displayWeekDays.
 
-  // ── Clicking a row: update detailWeekOffset only — window stays fixed ──────
+  // ── Clicking a row: update detailWeekOffset and sync expanded page ──────────
   const handleSelectWeek = (weekMondayISO: string, periodStartOverride?: number, partialDayCount?: number) => {
     const todayMonday  = new Date(getMondayOfWeek(new Date()));
     const targetMonday = new Date(weekMondayISO);
@@ -1014,14 +1256,40 @@ export function WeeklySubmit({
     setDetailPeriodOverride(periodStartOverride ?? null);
     setDetailPartialDayCount(partialDayCount ?? 7);
     setIsEditingSubmittedWeek(false);
-    // Do NOT touch windowAnchorOffset — the visible 4-week rows stay the same
+    // Sync expanded page so the selected week stays visible if user switches to expanded view
+    const diff = DEFAULT_ANCHOR - offset - 3;
+    setExpandedPageIndex(offset >= DEFAULT_ANCHOR - 3 ? 1 : Math.ceil(diff / 4) + 1);
   };
 
   // ── Calendar window range label (for expanded mode header) ──────────────
-  const todayMondayISO     = getMondayOfWeek(new Date());
-  const expandedBlockStart = (() => { const d = new Date(windowAnchorMonday); d.setDate(d.getDate() - 21); return d; })();
-  const expandedBlockEnd   = new Date(windowAnchorMonday);
-  const expandedRangeLabel = `${expandedBlockStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${expandedBlockEnd.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+  const expandedRangeLabel = (() => {
+    let start: Date;
+    let end: Date;
+    if (expandedPageIndex === 0) {
+      // Current Thu-start period: starts the Thursday of CURRENT_PERIOD_MON_OFFSET week
+      start = new Date(getMondayOfWeek(today));
+      start.setDate(start.getDate() + CURRENT_PERIOD_MON_OFFSET * 7 + CURRENT_PERIOD_START);
+      // Ends on the last day of the anchor row (anchor Mon + period start + 6)
+      end = new Date(expandedAnchorMonday);
+      end.setDate(end.getDate() + CURRENT_PERIOD_START + 6);
+    } else if (expandedPageIndex === 1) {
+      // Previous Mon-start period: starts 3 Mon-weeks before anchor
+      start = new Date(expandedAnchorMonday);
+      start.setDate(start.getDate() - 21);
+      // Ends the day before the new period start
+      end = new Date(getMondayOfWeek(today));
+      end.setDate(end.getDate() + CURRENT_PERIOD_MON_OFFSET * 7 + CURRENT_PERIOD_START - 1);
+    } else {
+      // Older Mon-start blocks: full 4-week Mon window
+      start = new Date(expandedAnchorMonday);
+      start.setDate(start.getDate() - 21);
+      end = new Date(expandedAnchorMonday);
+      end.setDate(end.getDate() + 6);
+    }
+    const fmt = (d: Date, includeYear?: boolean) =>
+      d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(includeYear ? { year: 'numeric' } : {}) });
+    return `${fmt(start)} – ${fmt(end, true)}`;
+  })();
 
   // ── ACGME 4-week compliance ────────────────────────────────────────────────
   const rotationEntries   = workEntries.filter(e => e.rotation === currentRotation && !e.isDayOff);
@@ -1036,9 +1304,9 @@ export function WeeklySubmit({
     const wm = getMondayOfWeek(wd);
     const wes = workEntries.filter(e => e.weekOf === wm && !e.isDayOff);
     const realHours = wes.reduce((s, e) => s + (e.totalHours || 0), 0);
-    const sc = offset < 0 ? PAST_SCENARIOS[offset] : undefined;
+    const sc = offset < 0 ? PAST_SCENARIOS[offset] : offset === 0 ? CURRENT_PERIOD_SCENARIO : undefined;
     const scenarioEntries = (wes.length === 0 && sc) ? generateScenarioEntries(wm, sc) : [];
-    const scenarioHours = scenarioEntries.reduce((s, e) => s + (e.totalHours || 0), 0);
+    const scenarioHours = sc?.weeklyHoursOverride ?? scenarioEntries.reduce((s, e) => s + (e.totalHours || 0), 0);
     const totalHours = wes.length > 0 ? realHours : scenarioHours;
     const effectiveDays = wes.length > 0
       ? new Set(wes.map(e => e.date)).size
@@ -1066,9 +1334,9 @@ export function WeeklySubmit({
     const wm = getMondayOfWeek(wd);
     const wes = workEntries.filter(e => e.weekOf === wm && !e.isDayOff);
     const realHours = wes.reduce((s, e) => s + (e.totalHours || 0), 0);
-    const sc = offset < 0 ? PAST_SCENARIOS[offset] : undefined;
+    const sc = offset < 0 ? PAST_SCENARIOS[offset] : offset === 0 ? CURRENT_PERIOD_SCENARIO : undefined;
     const scenarioEntries = (wes.length === 0 && sc) ? generateScenarioEntries(wm, sc) : [];
-    const scenarioHours = scenarioEntries.reduce((s, e) => s + (e.totalHours || 0), 0);
+    const scenarioHours = sc?.weeklyHoursOverride ?? scenarioEntries.reduce((s, e) => s + (e.totalHours || 0), 0);
     const totalHours = wes.length > 0 ? realHours : scenarioHours;
     const effectiveDays = wes.length > 0 ? new Set(wes.map(e => e.date)).size : scenarioEntries.filter(e => !e.isDayOff).length;
     const isSubmitted = wes.length > 0 ? wes.every(e => e.submitted) : sc?.kind === 'submitted';
@@ -1079,21 +1347,26 @@ export function WeeklySubmit({
   const drawerTotal4 = drawerRawWeeks.reduce((s, w) => s + w.totalHours, 0);
   const drawerAvg4   = drawerTotal4 / 4;
   const drawerRotation4Weeks: RotationWeek[] = drawerRawWeeks.map(w => {
-    const hasViolation = drawerAvg4 > 80 || w.effectiveDays >= 7 || (w.hasScenarioNote && w.totalHours <= 80);
+    const sc = w.scenarioOffset !== undefined ? PAST_SCENARIOS[w.scenarioOffset] : undefined;
+    const hasLongShift = !!sc?.perDayOverrides && Object.values(sc.perDayOverrides).some(d => d.totalHours > 24);
+    const hasViolation = drawerAvg4 > 80 || w.effectiveDays >= 7 || (w.hasScenarioNote && w.totalHours <= 80) || hasLongShift || !!sc?.hasBreakViolation;
     const hasPotentialViolation = !hasViolation && w.totalHours > 80;
     return { weekOf: w.weekOf, weekLabel: w.weekLabel, totalHours: w.totalHours, isSubmitted: w.isSubmitted, scenarioOffset: w.scenarioOffset, hasViolation, hasPotentialViolation };
   });
 
   // ── Violations ─────────────────────────────────────────────────────────────
+  // Always use scenario override for current period week (regardless of real entries)
+  const effectiveWeekHours = detailWeekOffset === CURRENT_PERIOD_MON_OFFSET && detailPeriodOverride === null
+    ? (CURRENT_PERIOD_SCENARIO.weeklyHoursOverride ?? totalWeekHours)
+    : totalWeekHours;
   const violations: Violation[] = [];
   // Rule 1: 80-hr average over 4-week period
-  if (average4WeekHours > 80)       violations.push({ message: `4-week avg (${average4WeekHours.toFixed(1)} hrs/wk) exceeds 80h — confirmed violation`, severity: 'high' });
-  else if (totalWeekHours > 80)     violations.push({ message: `This week (${totalWeekHours.toFixed(1)} hrs) exceeds 80h — potential violation if average rises`, severity: 'notice' });
-  else if (average4WeekHours > 75)  violations.push({ message: `4-week avg (${average4WeekHours.toFixed(1)} hrs/wk) approaching 80h limit`, severity: 'notice' });
+  if (average4WeekHours > 80)        violations.push({ message: `4-week avg (${average4WeekHours.toFixed(1)}h/wk) exceeds 80h — confirmed violation`, severity: 'high' });
+  else if (effectiveWeekHours > 80)  violations.push({ message: `This week (${effectiveWeekHours.toFixed(1)}h) exceeds 80h — potential violation if average rises`, severity: 'notice' });
   // Rule 2: max continuous duty 24h + 4h transitions = 28h per shift
   weekEntries.forEach(entry => {
-    if (entry.totalHours && entry.totalHours > 28)      violations.push({ message: `Shift on ${entry.date} exceeded 28 hrs continuous duty`, severity: 'high' });
-    else if (entry.totalHours && entry.totalHours > 24) violations.push({ message: `Shift on ${entry.date} exceeded 24 hrs — up to 4 hrs for handoffs only`, severity: 'notice' });
+    if (entry.totalHours && entry.totalHours > 28)      violations.push({ message: `Shift on ${entry.date} exceeded 28h continuous duty`, severity: 'high' });
+    else if (entry.totalHours && entry.totalHours > 24) violations.push({ message: `Shift on ${entry.date} exceeded 24h — up to 4h for handoffs only`, severity: 'notice' });
     if (!entry.checkOutTime)                             violations.push({ message: `Incomplete entry on ${entry.date} – missing check-out time`, severity: 'notice' });
   });
   // Rule 3: at least 1 day off per 7-day period
@@ -1112,8 +1385,8 @@ export function WeeklySubmit({
     const prevMins = ph * 60 + pm;
     const currMins = ch * 60 + cm;
     const gapHours = (currMins - prevMins + 24 * 60) / 60;
-    if (gapHours < 8) violations.push({ message: `Less than 8 hrs rest between ${prev.date} and ${curr.date} (${gapHours.toFixed(1)} hrs)`, severity: 'high' });
-    else if (gapHours < 10) violations.push({ message: `Less than 10 hrs rest between ${prev.date} and ${curr.date} — 10 hrs recommended`, severity: 'notice' });
+    if (gapHours < 8) violations.push({ message: `Less than 8h rest between ${prev.date} and ${curr.date} (${gapHours.toFixed(1)}h)`, severity: 'high' });
+    else if (gapHours < 10) violations.push({ message: `Less than 10h rest between ${prev.date} and ${curr.date} — 10h recommended`, severity: 'notice' });
   }
 
   // ── 5 ACGME real-time compliance checks ───────────────────────────────────
@@ -1122,35 +1395,33 @@ export function WeeklySubmit({
 
   type CompRule = { label: string; status: 'pass' | 'warn' | 'fail'; detail: string };
 
-  // Rule 1 — Max 80 hrs averaged over 4-week period (not per-week)
+  // Rule 1 — Max 80h/week avg (4-week rolling)
+  // Use average4WeekHours for the detail label; use real totalWeekHours (not scenario override)
+  // for the per-week potential check so simulated scenario data doesn't trigger a false warn.
   const compRule1: CompRule = (() => {
     if (average4WeekHours > 80)
-      return { label: 'Max 80 hours/week (4-week rolling average)', status: 'fail', detail: `4-week avg: ${average4WeekHours.toFixed(1)} hrs/wk — confirmed violation` };
+      return { label: 'Max 80h/week avg', status: 'fail', detail: `${average4WeekHours.toFixed(1)}h avg` };
     if (totalWeekHours > 80)
-      return { label: 'Max 80 hours/week (4-week rolling average)', status: 'warn', detail: `This week: ${totalWeekHours.toFixed(1)} hrs — potential violation (avg: ${average4WeekHours.toFixed(1)} hrs/wk)` };
-    if (average4WeekHours > 75)
-      return { label: 'Max 80 hours/week (4-week rolling average)', status: 'warn', detail: `4-week avg: ${average4WeekHours.toFixed(1)} hrs/wk — approaching 80h limit` };
-    return { label: 'Max 80 hours/week (4-week rolling average)', status: 'pass', detail: `4-week avg: ${average4WeekHours.toFixed(1)} hrs/wk` };
+      return { label: 'Max 80h/week avg', status: 'warn', detail: `${average4WeekHours.toFixed(1)}h avg` };
+    return { label: 'Max 80h/week avg', status: 'pass', detail: `${average4WeekHours.toFixed(1)}h avg` };
   })();
 
   // Rule 2 — 1 day off in 7
   const compRule2: CompRule = daysWorked >= 7
-    ? { label: '1 day off in 7', status: 'fail', detail: 'No day off logged — 1 required per 7-day period' }
-    : { label: '1 day off in 7', status: 'pass', detail: `${7 - daysWorked} day${7 - daysWorked !== 1 ? 's' : ''} off this week` };
+    ? { label: '1 day off in 7', status: 'fail', detail: '0 days off recorded' }
+    : { label: '1 day off in 7', status: 'pass', detail: `${7 - daysWorked} day${7 - daysWorked !== 1 ? 's' : ''} off recorded` };
 
-  // Rule 3 — Max 24-hour continuous duty
+  // Rule 3 — Max 24h continuous duty
   const compRule3: CompRule = (() => {
     if (maxSingleShiftHours > 24)
-      return { label: 'Max 24-hour continuous duty', status: 'fail', detail: `${maxSingleShiftHours.toFixed(1)} hrs logged — over limit` };
-    if (maxSingleShiftHours >= 20)
-      return { label: 'Max 24-hour continuous duty', status: 'warn', detail: `${maxSingleShiftHours.toFixed(1)} hrs logged (approaching limit)` };
-    return { label: 'Max 24-hour continuous duty', status: 'pass', detail: maxSingleShiftHours > 0 ? `${maxSingleShiftHours.toFixed(1)} hrs max shift` : 'No shifts logged yet' };
+      return { label: 'Max 24h continuous duty', status: 'fail', detail: `${maxSingleShiftHours.toFixed(1)}h longest shift` };
+    return { label: 'Max 24h continuous duty', status: 'pass', detail: maxSingleShiftHours > 0 ? `${maxSingleShiftHours.toFixed(1)}h longest shift` : 'No shifts added yet' };
   })();
 
-  // Rule 4 — 14-hour break after 24-hour call
+  // Rule 4 — 14h break after 24h call
   const compRule4: CompRule = (() => {
     const longShifts = sortedForRest.filter(e => (e.totalHours || 0) >= 16);
-    if (longShifts.length === 0) return { label: '14-hour break after 24-hour call', status: 'pass', detail: 'No extended call this week' };
+    if (longShifts.length === 0) return { label: '14h break after 24h call', status: 'pass', detail: 'No 24h calls' };
     let shortest = Infinity;
     for (const ls of longShifts) {
       const idx = sortedForRest.findIndex(e => e.id === ls.id);
@@ -1161,18 +1432,25 @@ export function WeeklySubmit({
       const gap = ((ch * 60 + cm) - (ph * 60 + pm) + 24 * 60) % (24 * 60) / 60;
       shortest = Math.min(shortest, gap);
     }
-    if (shortest === Infinity) return { label: '14-hour break after 24-hour call', status: 'pass', detail: 'No next shift after extended call' };
-    if (shortest < 14) return { label: '14-hour break after 24-hour call', status: 'fail', detail: `${shortest.toFixed(1)} hr break logged (need ≥14)` };
-    return { label: '14-hour break after 24-hour call', status: 'pass', detail: `${shortest.toFixed(1)} hr break after extended call` };
+    if (shortest === Infinity) return { label: '14h break after 24h call', status: 'pass', detail: 'No 24h calls' };
+    if (shortest < 14) return { label: '14h break after 24h call', status: 'fail', detail: `${shortest.toFixed(1)}h shortest break` };
+    return { label: '14h break after 24h call', status: 'pass', detail: `${shortest.toFixed(1)}h shortest break` };
   })();
 
-  // Rule 5 — Max 28-hour shift (24h duty + 4h handoff)
+  // Rule 5 — 8h break after work period
   const compRule5: CompRule = (() => {
-    if (maxSingleShiftHours > 28)
-      return { label: 'Max 28-hour shift (with 4-hour handoff)', status: 'fail', detail: `${maxSingleShiftHours.toFixed(1)} hrs — over 28-hr limit` };
-    if (maxSingleShiftHours >= 24)
-      return { label: 'Max 28-hour shift (with 4-hour handoff)', status: 'warn', detail: `${maxSingleShiftHours.toFixed(1)} hrs — handoff window only` };
-    return { label: 'Max 28-hour shift (with 4-hour handoff)', status: 'pass', detail: maxSingleShiftHours > 0 ? `${maxSingleShiftHours.toFixed(1)} hrs max shift` : 'No shifts logged yet' };
+    if (sortedForRest.length < 2) return { label: '8h break after work period', status: 'pass', detail: 'No consecutive shifts' };
+    let minBreak = Infinity;
+    for (let i = 0; i < sortedForRest.length - 1; i++) {
+      const a = sortedForRest[i], b = sortedForRest[i + 1];
+      if (!a.checkOutTime || !b.checkInTime) continue;
+      const [ph, pm] = a.checkOutTime.split(':').map(Number);
+      const [ch, cm] = b.checkInTime.split(':').map(Number);
+      const gap = ((ch * 60 + cm) - (ph * 60 + pm) + 24 * 60) % (24 * 60) / 60;
+      minBreak = Math.min(minBreak, gap);
+    }
+    if (minBreak < 8) return { label: '8h break after work period', status: 'fail', detail: `${minBreak.toFixed(1)}h shortest break` };
+    return { label: '8h break after work period', status: 'pass', detail: minBreak < Infinity ? `${minBreak.toFixed(1)}h shortest break` : 'No consecutive shifts' };
   })();
 
   const compRules: CompRule[] = [compRule1, compRule2, compRule3, compRule4, compRule5];
@@ -1182,26 +1460,45 @@ export function WeeklySubmit({
   const compHasViolation = compRules.some(r => r.status === 'fail') || windowHasViolation;
   const compHasWarn      = !compHasViolation && (compRules.some(r => r.status === 'warn') || windowHasPotential);
 
+  // ── Preview Compliance summary text ──────────────────────────────────────
+  const weeksOver80Count = rotation4Weeks.filter(w => w.totalHours > 80).length;
+  const windowHasBreakViolation = ([-3, -2, -1] as const).some(off => {
+    const sc = PAST_SCENARIOS[off as keyof typeof PAST_SCENARIOS];
+    return sc?.perDayOverrides && Object.values(sc.perDayOverrides).some(d => d.totalHours > 24);
+  });
+  const compSummaryText = (() => {
+    const violationCount = drawerRotation4Weeks.filter(w => w.hasViolation).length;
+    if (violationCount > 0) return `${violationCount} violation${violationCount > 1 ? 's' : ''}`;
+    return 'No violations';
+  })();
+
   // ── Selected week scenario (demo weeks with no real entries) ──────────────
   // MUST be declared after `violations` since it references violations.length
   // Only show demo data for weeks OUTSIDE the 2-week edit window.
   // Edit window = current period (CURRENT_PERIOD_MON_OFFSET) + 1 period back.
   // Edit window: current period + 2 periods back (3 calendar weeks)
-  const isInEditWindow = detailWeekOffset >= CURRENT_PERIOD_MON_OFFSET - 2;
+  const isInEditWindow = detailWeekOffset >= -3; // editable: current + 3 weeks back (Jun 1–7, Jun 8–14, Jun 15–21); before Jun 1 = locked
   // Show demo data for all past weeks without real entries (including edit window)
   // Also show demo data when viewing the partial-week override (same offset as current period)
-  const activeScenario = weekEntries.length === 0 && (detailWeekOffset < CURRENT_PERIOD_MON_OFFSET || detailPeriodOverride !== null)
-    ? (PAST_SCENARIOS[detailWeekOffset] ?? null) : null;
+  const activeScenario = weekEntries.length === 0
+    ? (detailPeriodOverride !== null
+        ? (PAST_SCENARIOS[detailWeekOffset] ?? null)
+        : detailWeekOffset === CURRENT_PERIOD_MON_OFFSET
+          ? CURRENT_PERIOD_SCENARIO
+          : detailWeekOffset < CURRENT_PERIOD_MON_OFFSET
+            ? (PAST_SCENARIOS[detailWeekOffset] ?? null)
+            : null)
+    : null;
   // For scenario weeks, generate fake entries so real day cards can render
   const scenarioEntries = activeScenario ? generateScenarioEntries(selectedWeekMonday, activeScenario) : null;
-  const displayWeekDays = scenarioEntries ? generateWeekDays(selectedWeekMonday, scenarioEntries, detailPeriodStartDayIndex).slice(0, detailPartialDayCount) : weekDays;
+  const displayWeekDays = scenarioEntries ? generateWeekDays(selectedWeekMonday, scenarioEntries, detailPeriodStartDayIndex, activeScenario?.inactiveDays ?? []).slice(0, detailPartialDayCount) : weekDays;
   const isUnsubmittedScenario = activeScenario?.kind === 'unsubmitted';
   // Scenario weeks: always show actual logged data (submitted or unsubmitted)
   const scenarioDaysCount = activeScenario?.pattern.filter(Boolean).length ?? 0;
   const displayDaysLogged    = activeScenario ? scenarioDaysCount : daysLogged;
   const displayEntriesLogged = activeScenario ? scenarioDaysCount : entriesLogged;
   const displayTotalHours    = activeScenario
-    ? scenarioDaysCount * activeScenario.hoursPerDay
+    ? (activeScenario.weeklyHoursOverride ?? scenarioDaysCount * activeScenario.hoursPerDay)
     : totalWeekHours;
   const displayIsSubmitted  = activeScenario ? activeScenario.kind === 'submitted' : isSubmitted;
   const displayHasViolation = activeScenario
@@ -1241,13 +1538,15 @@ export function WeeklySubmit({
       setAddFormOverlapError(`Overlaps with ${conflict.checkInTime}–${conflict.checkOutTime} (${conflict.assignment ?? 'existing entry'})`);
       return;
     }
-    const totalHours = calculateTotalHours(addFormCheckIn, addFormCheckOut);
+    const autoOvernight = isCrossMidnight(addFormCheckIn, addFormCheckOut);
+    const totalHours = calculateTotalHours(addFormCheckIn, addFormCheckOut) + (addFormCheckOutNextDay && !autoOvernight ? 24 : 0);
     const assignmentLabel = getAssignmentLabel(addFormAssignment);
-    onAddEntry({ id: Date.now().toString(), date: addingEntryForDay, weekOf: selectedWeekMonday, rotation: currentRotation, assignment: assignmentLabel, checkInTime: addFormCheckIn, checkOutTime: addFormCheckOut, totalHours, submitted: false, location: addFormSite, shiftType: addFormWorkHoursType });
+    onAddEntry({ id: Date.now().toString(), date: addingEntryForDay, weekOf: selectedWeekMonday, rotation: currentRotation, assignment: assignmentLabel, checkInTime: addFormCheckIn, checkOutTime: addFormCheckOut, totalHours, submitted: false, location: addFormSite, shiftType: addFormWorkHoursType, checkOutNextDay: addFormCheckOutNextDay || autoOvernight });
     saveLastUsedTimes(addFormAssignment, addFormCheckIn, addFormCheckOut);
     setAddFormOverlapError(null);
+    setAddFormCheckOutNextDay(false);
     setAddingEntryForDay(null);
-    frameToast.success('Entry added', { description: `${totalHours.toFixed(1)} hrs · ${assignmentLabel}` });
+    frameToast.success('Entry added', { description: `${totalHours.toFixed(1)}h · ${assignmentLabel}` });
   };
   const handleDeleteEntry = (id: string) => {
     onDeleteEntry(id);
@@ -1265,10 +1564,12 @@ export function WeeklySubmit({
     setAddingEntryForDay(null);
   };
   const handleSaveEdit = (entryId: string) => {
-    const totalHours = calculateTotalHours(editFormCheckIn, editFormCheckOut);
+    const autoOvernight = isCrossMidnight(editFormCheckIn, editFormCheckOut);
+    const totalHours = calculateTotalHours(editFormCheckIn, editFormCheckOut) + (editFormCheckOutNextDay && !autoOvernight ? 24 : 0);
     const assignmentLabel = getAssignmentLabel(editFormAssignment);
-    onUpdateEntry(entryId, { rotation: editFormRotation, assignment: assignmentLabel, checkInTime: editFormCheckIn, checkOutTime: editFormCheckOut, totalHours, location: editFormSite, shiftType: editFormWorkHoursType, isDayOff: false });
-    frameToast.success('Entry updated', { description: `${totalHours.toFixed(1)} hrs logged` });
+    onUpdateEntry(entryId, { rotation: editFormRotation, assignment: assignmentLabel, checkInTime: editFormCheckIn, checkOutTime: editFormCheckOut, totalHours, location: editFormSite, shiftType: editFormWorkHoursType, isDayOff: false, checkOutNextDay: editFormCheckOutNextDay || autoOvernight });
+    frameToast.success('Entry updated', { description: `${totalHours.toFixed(1)}h added` });
+    setEditFormCheckOutNextDay(false);
     setEditingEntryId(null);
   };
   const VIOLATION_REASONS = [
@@ -1278,36 +1579,45 @@ export function WeeklySubmit({
     'Conference/Education',
     'Procedures',
     'Other...',
-    '1 in 7 Day Off',
+    'Scheduling Constraint',
   ];
 
   const closeModal = () => {
     setShowNotesModal(false);
     setProgramCoordinatorNotes('');
     setShowNoteInput(false);
-    setViolationReason('');
-    setViolationComment('');
+    setViolationResponses({});
     setAttestationChecked(false);
   };
 
   const handleSubmit = () => {
-    if (weekEntries.length === 0) { frameToast.error('No entries to submit', { description: 'Add at least one entry before submitting' }); return; }
     setShowNotesModal(true);
   };
   const handleConfirmSubmit = () => {
-    if (violations.length > 0 && (!violationReason || !violationComment.trim())) {
-      frameToast.error('Please complete the hours notice section');
+    const allAnswered = violations.every((_, i) => {
+      const r = violationResponses[i];
+      return r?.reason && r?.comment?.trim();
+    });
+    if (violations.length > 0 && !allAnswered) {
+      frameToast.error('Please provide a reason and explanation for each issue');
       return;
     }
     if (!attestationChecked) { frameToast.error('Please confirm the attestation to submit'); return; }
-    onSubmitWeek(selectedWeekMonday, programCoordinatorNotes || undefined);
+    const savedViolationNotes = violations.length > 0
+      ? violations.map((v, i) => ({ message: v.message, reason: violationResponses[i]?.reason ?? '', comment: violationResponses[i]?.comment ?? '' }))
+      : undefined;
+    onSubmitWeek(selectedWeekMonday, programCoordinatorNotes || undefined, savedViolationNotes);
+    if (weekEntries.length === 0) {
+      setSubmittedEmptyWeeks(prev => new Set(prev).add(selectedWeekMonday));
+    }
     closeModal();
-    frameToast.success('Week submitted', { description: `${totalWeekHours.toFixed(1)} hours submitted` });
+    frameToast.success('Week submitted', { description: totalWeekHours > 0 ? `${totalWeekHours.toFixed(1)} hours submitted` : 'No hours this week' });
   };
 
   useEffect(() => {
     if (initialDate) {
-      const initialMonday = getMondayOfWeek(new Date(initialDate));
+      const [yr, mo, da] = initialDate.split('-').map(Number);
+      const initialMonday = getMondayOfWeek(new Date(yr, mo - 1, da)); // local time parse
       const offset = Math.floor((new Date(initialMonday).getTime() - new Date().getTime()) / (7 * 24 * 60 * 60 * 1000));
       setWindowAnchorOffset(offset);
       setDetailWeekOffset(offset);
@@ -1317,126 +1627,147 @@ export function WeeklySubmit({
 
   // ── Cross-midnight helper: entry display in day card ──────────────────────
   const renderEntryTimeRow = (entry: WorkEntry) => {
-    const crossM = entry.checkInTime && entry.checkOutTime && isCrossMidnight(entry.checkInTime, entry.checkOutTime);
-    if (crossM && entry.checkInTime && entry.checkOutTime) {
-      const { part1, part2 } = crossMidnightSplit(entry.checkInTime, entry.checkOutTime);
-      return (
-        <div className="space-y-1">
-          {/* Part 1: checkIn → midnight */}
-          <div className="flex items-center gap-1.5">
-            <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-            <span className="text-xs font-mono" style={{ color: '#000000' }}>{fmt12(entry.checkInTime)} → Midnight</span>
-            <span className="text-xs bg-slate-100 text-slate-500 px-1 rounded">Day 1 · {formatHours(part1)}</span>
-          </div>
-          {/* Part 2: midnight → checkOut */}
-          <div className="flex items-center gap-1.5 pl-4">
-            <Sunrise className="w-3 h-3 text-slate-400 shrink-0" />
-            <span className="text-xs font-mono" style={{ color: '#000000' }}>Midnight → {fmt12(entry.checkOutTime!)}</span>
-            <span className="text-xs bg-slate-100 border border-slate-200 px-1 rounded text-[#000000]">+1 day · {formatHours(part2)}</span>
-          </div>
-        </div>
-      );
-    }
     return (
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1.5">
         <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-        <span className="text-xs font-mono" style={{ color: '#000000' }}>{fmt12(entry.checkInTime)} – {entry.checkOutTime ? fmt12(entry.checkOutTime) : '…'}</span>
+        <span className="font-mono" style={{ fontSize: 13, color: '#000000' }}>
+          {fmt12(entry.checkInTime)} – {isOvernight(entry) ? '12:00 AM' : entry.checkOutTime ? fmt12(entry.checkOutTime) : '…'}
+        </span>
       </div>
     );
   };
 
   // ── Add-entry form ─────────────────────────────────────────────────────────
-  const addCrossM  = isCrossMidnight(addFormCheckIn,  addFormCheckOut);
-  const editCrossM = isCrossMidnight(editFormCheckIn, editFormCheckOut);
+  const addCrossM  = isCrossMidnight(addFormCheckIn,  addFormCheckOut) || addFormCheckOutNextDay;
+  const editCrossM = isCrossMidnight(editFormCheckIn, editFormCheckOut) || editFormCheckOutNextDay;
 
-  const AddEntryForm = ({ title, onClose }: { title: string; onClose: () => void }) => (
-    <div className="space-y-3 bg-white rounded-xl p-3.5 border border-slate-200 shadow-sm">
-      <div className="flex items-center justify-between">
-        <h4 className="text-sm" style={{ color: '#000000' }}>{title}</h4>
-        <button onClick={onClose} className="p-1 hover:bg-slate-100 rounded-lg transition-all"><X className="w-4 h-4 text-slate-400" /></button>
-      </div>
-      <CheckInSelectionForm
-        assignment={addFormAssignment} site={addFormSite} workHoursType={addFormWorkHoursType}
-        onAssignmentChange={(id) => {
-          setAddFormAssignment(id);
-          setAddFormOverlapError(null);
-          const last = getLastUsedTimes(id);
-          if (last) {
-            const dayHasEntries = workEntries.some(e => e.date === addingEntryForDay && !e.isDayOff && e.checkOutTime);
-            if (!dayHasEntries) {
-              // No existing entries — apply last-used in full
-              setAddFormCheckIn(last.checkIn); setAddFormCheckOut(last.checkOut);
-            } else {
-              // Keep smart start, apply last-used duration
-              const durMins = Math.round(calculateTotalHours(last.checkIn, last.checkOut) * 60);
-              setAddFormCheckOut(prev => {
-                const startMins = timeToMinutes(addFormCheckIn);
-                const endMins = startMins + durMins;
-                const endH = Math.floor((endMins % (24 * 60)) / 60);
-                const endM = endMins % 60;
-                return `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`;
-              });
-            }
-          }
-        }}
-        onSiteChange={setAddFormSite} onWorkHoursTypeChange={setAddFormWorkHoursType} size="sm"
-      />
-      <div className="grid grid-cols-2 gap-2">
-        <div>
-          <label className="block text-sm mb-1.5" style={{ color: '#000000' }}>Check In</label>
-          <TimeInput12 value={addFormCheckIn} onChange={v => { setAddFormCheckIn(v); setAddFormOverlapError(null); }} className="w-full" />
-        </div>
-        <div>
-          <label className="block text-sm mb-1.5" style={{ color: '#000000' }}>
-            Check Out {addCrossM && <span className="ml-1 text-xs bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded font-semibold border border-slate-200">+1 day</span>}
-          </label>
-          <TimeInput12 value={addFormCheckOut} onChange={v => { setAddFormCheckOut(v); setAddFormOverlapError(null); }} className="w-full" />
-        </div>
-      </div>
-      {addFormOverlapError && (
-        <div className="flex items-center gap-2 px-3 py-2 rounded-lg" style={{ background: '#fef2f2', border: '1px solid #fecaca' }}>
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: '#dc2626' }} />
-          <p className="text-sm" style={{ color: '#374151' }}>{addFormOverlapError}</p>
-        </div>
-      )}
-      {addCrossM && (() => {
-        const { part1, part2 } = crossMidnightSplit(addFormCheckIn, addFormCheckOut);
-        return (
-          <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 space-y-1">
-            <div className="flex items-center gap-1.5">
-              <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-              <span className="text-sm text-slate-600 font-medium">Overnight shift</span>
+  const AddEntryForm = ({ title, onClose }: { title: string; onClose: () => void }) => {
+    const autoOvernightAdd = isCrossMidnight(addFormCheckIn, addFormCheckOut);
+    const addTotalH = calculateTotalHours(addFormCheckIn, addFormCheckOut) + (addFormCheckOutNextDay && !autoOvernightAdd ? 24 : 0);
+    return createPortal(
+      <div
+        className="absolute inset-0 z-50 flex flex-col justify-end"
+        style={{ background: 'rgba(0,0,0,0.3)' }}
+        onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+      >
+        <div className="bg-white rounded-t-2xl flex flex-col" style={{ maxHeight: '90%' }}>
+          {/* Drag handle */}
+          <div className="flex justify-center pt-2.5 pb-1 shrink-0">
+            <div className="w-9 h-1 rounded-full bg-slate-200" />
+          </div>
+
+          {/* Header */}
+          <div className="flex items-center justify-between px-4 py-3 shrink-0">
+            <div>
+              <p style={{ fontSize: 13, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#000000' }}>{title}</p>
+              {addingEntryForDay && (() => {
+                const d = displayWeekDays.find(day => day.dateString === addingEntryForDay)?.date;
+                return d ? (
+                  <p className="text-sm mt-0.5" style={{ color: '#64748b' }}>
+                    {d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
+                  </p>
+                ) : null;
+              })()}
             </div>
-            <div className="flex items-center gap-3 text-sm text-slate-500 pl-4">
-              <span>Day 1: {fmt12(addFormCheckIn)} → Midnight ({formatHours(part1)})</span>
-              <span>Day 2: Midnight → {fmt12(addFormCheckOut)} ({formatHours(part2)})</span>
+            <button onClick={onClose} className="p-1 hover:bg-slate-100 rounded-lg transition-all">
+              <X className="w-4 h-4 text-slate-400" />
+            </button>
+          </div>
+
+          {/* Scrollable form body */}
+          <div className="overflow-y-auto flex-1 px-4 pb-2 space-y-4">
+            {/* Dropdowns */}
+            <CheckInSelectionForm
+              assignment={addFormAssignment} site={addFormSite} workHoursType={addFormWorkHoursType}
+              onAssignmentChange={(id) => {
+                setAddFormAssignment(id);
+                setAddFormOverlapError(null);
+                const last = getLastUsedTimes(id);
+                if (last) {
+                  const dayHasEntries = workEntries.some(e => e.date === addingEntryForDay && !e.isDayOff && e.checkOutTime);
+                  if (!dayHasEntries) {
+                    setAddFormCheckIn(last.checkIn); setAddFormCheckOut(last.checkOut);
+                  } else {
+                    const durMins = Math.round(calculateTotalHours(last.checkIn, last.checkOut) * 60);
+                    setAddFormCheckOut(() => {
+                      const startMins = timeToMinutes(addFormCheckIn);
+                      const endMins = startMins + durMins;
+                      const endH = Math.floor((endMins % (24 * 60)) / 60);
+                      const endM = endMins % 60;
+                      return `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`;
+                    });
+                  }
+                }
+              }}
+              onSiteChange={setAddFormSite}
+              onWorkHoursTypeChange={setAddFormWorkHoursType}
+            />
+
+            {/* Time */}
+            <div>
+              <p className="text-sm mb-2" style={{ color: '#111827', fontWeight: 500 }}>Time</p>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <p className="text-sm mb-1.5" style={{ color: '#6b7280' }}>Start</p>
+                  <TimeInput12 value={addFormCheckIn} onChange={v => { setAddFormCheckIn(v); setAddFormOverlapError(null); }} className="w-full" />
+                </div>
+                <div>
+                  <p className="text-sm mb-1.5" style={{ color: '#6b7280' }}>End</p>
+                  <TimeInput12 value={addFormCheckOut} onChange={v => { setAddFormCheckOut(v); setAddFormOverlapError(null); }} className="w-full" />
+                </div>
+              </div>
+              <div className="flex items-center justify-between mt-2">
+                <div className="flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 shrink-0" style={{ color: '#9ca3af' }} />
+                  <span className="text-sm tabular-nums" style={{ color: '#6b7280' }}>
+                    Duration: <span style={{ color: '#111827' }}>{parseFloat(addTotalH.toFixed(1))}h</span>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAddFormCheckOutNextDay(v => !v)}
+                  className="flex items-center gap-1.5 shrink-0 py-2 pl-2 -mr-1"
+                >
+                  <div className="relative transition-colors rounded-full" style={{ width: 36, height: 20, background: addFormCheckOutNextDay ? '#275a90' : '#dfe2e2' }}>
+                    <div className="absolute top-0.5 rounded-full transition-all" style={{ width: 16, height: 16, background: addFormCheckOutNextDay ? '#ffffff' : '#869597', left: addFormCheckOutNextDay ? 18 : 2 }} />
+                  </div>
+                  <span className="text-sm" style={{ color: '#334041' }}>Next day</span>
+                </button>
+              </div>
+              {addFormOverlapError && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg mt-2" style={{ background: '#fef2f2', border: '1px solid #fecaca' }}>
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: '#dc2626' }} />
+                  <p className="text-sm" style={{ color: '#374151' }}>{addFormOverlapError}</p>
+                </div>
+              )}
             </div>
           </div>
-        );
-      })()}
-      {!addCrossM && (
-        <div className="bg-slate-50 px-3 py-2 rounded-lg border border-slate-200 flex items-center justify-between">
-          <span className="text-sm" style={{ color: '#000000' }}>Total duration</span>
-          <span className="text-sm font-semibold" style={{ color: '#000000' }}>{calculateTotalHours(addFormCheckIn, addFormCheckOut).toFixed(1)} hrs</span>
+
+          {/* Action row */}
+          <div className="border-t border-slate-100 grid grid-cols-2 divide-x divide-slate-100 shrink-0">
+            <button onClick={onClose} className="min-h-[52px] text-sm hover:bg-slate-50 active:bg-slate-100 transition-colors flex items-center justify-center gap-1.5" style={{ color: '#000000' }}>
+              <X className="w-3.5 h-3.5" /><span>Dismiss</span>
+            </button>
+            <button
+              onClick={handleAddEntry}
+              disabled={!addFormAssignment || !addFormSite || !addFormWorkHoursType}
+              className="min-h-[52px] text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-[#e3f0fd]/60 active:bg-[#e3f0fd] transition-colors"
+              style={{ color: (!addFormAssignment || !addFormSite || !addFormWorkHoursType) ? '#9ca3af' : '#275a90' }}
+            >
+              <Check className="w-3.5 h-3.5" /><span>Add Entry</span>
+            </button>
+          </div>
         </div>
-      )}
-      <div className="flex gap-2">
-        <button onClick={onClose} className="px-3 py-2 bg-slate-100 rounded-lg text-sm" style={{ color: '#000000' }}>Dismiss</button>
-        <button
-          onClick={handleAddEntry}
-          disabled={!addFormAssignment || !addFormSite || !addFormWorkHoursType}
-          className="flex-1 text-white py-2 px-3 rounded-lg text-sm transition-opacity"
-          style={{ background: '#1b3950', opacity: (!addFormAssignment || !addFormSite || !addFormWorkHoursType) ? 0.38 : 1 }}
-        >Save Entry</button>
-      </div>
-    </div>
-  );
+      </div>,
+      document.getElementById('mobile-frame-container') ?? document.body
+    );
+  };
 
   // ── Cross-midnight carryover map (uses displayWeekDays incl. scenario) ────
   const carryovers = new Map<string, WorkEntry[]>();
   displayWeekDays.forEach((day, idx) => {
     day.entries.forEach(entry => {
-      if (entry.checkInTime && entry.checkOutTime && isCrossMidnight(entry.checkInTime, entry.checkOutTime)) {
+      if (isOvernight(entry)) {
         if (idx + 1 < displayWeekDays.length) {
           const nextStr = displayWeekDays[idx + 1].dateString;
           carryovers.set(nextStr, [...(carryovers.get(nextStr) || []), entry]);
@@ -1445,40 +1776,98 @@ export function WeeklySubmit({
     });
   });
 
+  // ── Calendar entries for History tab (real + all scenario weeks) ──────────
+  const scenarioCalendarEntries: WorkEntry[] = (() => {
+    const result: WorkEntry[] = [...workEntries];
+    const now = new Date(); now.setHours(0, 0, 0, 0);
+    const addIfNeeded = (offset: number, scenario: ScenarioDef) => {
+      const d = new Date(now); d.setDate(now.getDate() + offset * 7);
+      const wm = getMondayOfWeek(d);
+      if (!workEntries.some(e => e.weekOf === wm)) {
+        result.push(...generateScenarioEntries(wm, scenario));
+      }
+    };
+    Object.entries(PAST_SCENARIOS).forEach(([k, v]) => addIfNeeded(parseInt(k), v));
+    addIfNeeded(CURRENT_PERIOD_MON_OFFSET, CURRENT_PERIOD_SCENARIO);
+    return result;
+  })();
+
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
-    <div className="max-w-5xl mx-auto p-4 space-y-3">
+    <div className="max-w-5xl mx-auto">
+
+      {/* ── Tab bar ─────────────────────────────────────────────────────── */}
+      <div className="px-4 pt-4 pb-2">
+        <div
+          className="relative flex items-center w-full"
+          style={{ background: 'white', borderRadius: 9999, border: '1px solid #dfe2e2', height: 48 }}
+        >
+          {(['log-hours', 'review-period'] as const).map(tab => {
+            const active = activeTab === tab;
+            return (
+              <button
+                key={tab}
+                onClick={() => setActiveTab(tab)}
+                className="flex-1 flex items-center justify-center h-full transition-all duration-200"
+                style={{
+                  background: active ? '#1b3950' : 'transparent',
+                  color: active ? '#ffffff' : '#334041',
+                  fontWeight: 500,
+                  fontSize: 15,
+                  borderRadius: 9999,
+                }}
+              >
+                {tab === 'log-hours' ? 'Add Entries' : 'History'}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ── Review Period tab ─────────────────────────────────────────── */}
+      {activeTab === 'review-period' && (
+        <ReviewPeriodView
+          workEntries={workEntries}
+          calendarEntries={scenarioCalendarEntries}
+          onDateClick={(isoDate) => {
+            const [yr, mo, da] = isoDate.split('-').map(Number);
+            const clicked = new Date(yr, mo - 1, da); // parse as local time to avoid UTC-midnight offset
+            const todayMonday = new Date(getMondayOfWeek(new Date()));
+            const clickedMonday = new Date(getMondayOfWeek(clicked));
+            const offset = Math.round((clickedMonday.getTime() - todayMonday.getTime()) / (7 * 24 * 60 * 60 * 1000));
+            setDetailWeekOffset(offset);
+            setDetailPeriodOverride(null);
+            setActiveTab('log-hours');
+          }}
+        />
+      )}
+
+      {/* ── Log Hours tab ─────────────────────────────────────────────── */}
+      {activeTab === 'log-hours' && (
+      <div className="p-4 space-y-3">
 
       {/* ── Status card ───────────────────────────────────────────────── */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
 
         {/* Week navigation */}
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center mb-3">
           <button
             onClick={() => {
               setIsEditingSubmittedWeek(false);
-              if (showExpandedCalendar) {
-                const n = windowAnchorOffset - 4;
-                setWindowAnchorOffset(n);
+              const hasPartialHere = !!(PAST_SCENARIOS[detailWeekOffset]?.partialDayCount);
+              if (detailPeriodOverride === null && hasPartialHere) {
+                const sc = PAST_SCENARIOS[detailWeekOffset]!;
+                setDetailPeriodOverride(sc.periodStartDayIndex ?? 0);
+                setDetailPartialDayCount(sc.partialDayCount!);
+              } else {
+                const n = detailWeekOffset - 1;
                 setDetailWeekOffset(n);
+                setWindowAnchorOffset(n);
+                // Sync expanded calendar: find the page that contains week n
+                const diff = DEFAULT_ANCHOR - n - 3;
+                setExpandedPageIndex(n >= DEFAULT_ANCHOR - 3 ? 1 : Math.ceil(diff / 4) + 1);
                 setDetailPeriodOverride(null);
                 setDetailPartialDayCount(7);
-              } else {
-                // If currently on the current-period row (no override), and a partial week
-                // exists at the same offset, step into it first before going to prev week.
-                const hasPartialHere = !!(PAST_SCENARIOS[detailWeekOffset]?.partialDayCount);
-                if (detailPeriodOverride === null && hasPartialHere) {
-                  const sc = PAST_SCENARIOS[detailWeekOffset]!;
-                  setDetailPeriodOverride(sc.periodStartDayIndex ?? 0);
-                  setDetailPartialDayCount(sc.partialDayCount!);
-                  // offset stays the same; windowAnchor stays the same
-                } else {
-                  const n = detailWeekOffset - 1;
-                  setDetailWeekOffset(n);
-                  setWindowAnchorOffset(n);
-                  setDetailPeriodOverride(null);
-                  setDetailPartialDayCount(7);
-                }
               }
             }}
             className="w-11 h-11 rounded-lg flex items-center justify-center hover:bg-slate-100 transition-colors relative">
@@ -1493,52 +1882,40 @@ export function WeeklySubmit({
               ) : null;
             })()}
           </button>
-          <div className="text-center">
-            <p className="text-sm" style={{ color: '#000000' }}>
-              {showExpandedCalendar ? expandedRangeLabel : (() => {
+          <div className="flex-1 flex items-center justify-center gap-1.5">
+            {displayIsSubmitted && !isInEditWindow && (
+              <svg width={11} height={Math.round(11 * 17 / 12)} viewBox="0 0 12 17" fill="none" style={{ flexShrink: 0, opacity: 0.45 }}>
+                <path d="M3 4V6H9V4C9 2.34375 7.65625 1 6 1C4.34375 1 3 2.34375 3 4ZM2 6V4C2 1.79063 3.79063 0 6 0C8.20937 0 10 1.79063 10 4V6C11.1031 6 12 6.89688 12 8V15C12 16.1031 11.1031 17 10 17H2C0.896875 17 0 16.1031 0 15V8C0 6.89688 0.896875 6 2 6ZM1 8V15C1 15.5531 1.44687 16 2 16H10C10.5531 16 11 15.5531 11 15V8C11 7.44687 10.5531 7 10 7H2C1.44687 7 1 7.44687 1 8Z" fill="#334041" />
+              </svg>
+            )}
+            <p className="text-sm whitespace-nowrap" style={{ color: '#000000' }}>
+              {(() => {
                 const mon = new Date(detailWeekMonday);
                 const start = new Date(mon); start.setDate(mon.getDate() + detailPeriodStartDayIndex);
                 const end   = new Date(start); end.setDate(start.getDate() + detailPartialDayCount - 1);
-                return `${start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${end.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+                return `${start.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} – ${end.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
               })()}
             </p>
-            {showExpandedCalendar ? (
-              null
-            ) : (
-              detailPeriodOverride !== null
-                ? null
-                : detailWeekOffset === CURRENT_PERIOD_MON_OFFSET
-                  ? null
-                  : detailWeekOffset < CURRENT_PERIOD_MON_OFFSET
-                    ? null
-                    : null
-            )}
           </div>
           <button
             onClick={() => {
               setIsEditingSubmittedWeek(false);
-              if (showExpandedCalendar) {
-                const n = windowAnchorOffset + 4;
-                setWindowAnchorOffset(n);
-                setDetailWeekOffset(n);
+              if (detailPeriodOverride !== null) {
                 setDetailPeriodOverride(null);
                 setDetailPartialDayCount(7);
               } else {
-                // If currently viewing a partial-week override, step back to the main period row.
-                if (detailPeriodOverride !== null) {
-                  setDetailPeriodOverride(null);
-                  setDetailPartialDayCount(7);
-                  // offset stays the same
-                } else {
-                  const n = detailWeekOffset + 1;
-                  setDetailWeekOffset(n);
-                  setWindowAnchorOffset(n);
-                  setDetailPeriodOverride(null);
-                  setDetailPartialDayCount(7);
-                }
+                const n = detailWeekOffset + 1;
+                setDetailWeekOffset(n);
+                setWindowAnchorOffset(n);
+                // Sync expanded calendar: find the page that contains week n
+                const diff = DEFAULT_ANCHOR - n - 3;
+                setExpandedPageIndex(n >= DEFAULT_ANCHOR - 3 ? 1 : Math.ceil(diff / 4) + 1);
+                setDetailPeriodOverride(null);
+                setDetailPartialDayCount(7);
               }
             }}
-            className="w-11 h-11 rounded-lg flex items-center justify-center hover:bg-slate-100 transition-colors">
+            className="w-11 h-11 rounded-lg flex items-center justify-center hover:bg-slate-100 transition-colors disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
+            disabled={detailWeekOffset >= 0}>
             <ChevronRight className="w-4 h-4 text-slate-500" />
           </button>
         </div>
@@ -1548,23 +1925,24 @@ export function WeeklySubmit({
           <MultiWeekCalendar
             workEntries={workEntries}
             todayStr={todayDateString}
-            windowAnchorMonday={windowAnchorMonday}
+            windowAnchorMonday={collapseAnchorMonday}
             selectedWeekMonday={detailWeekMonday}
             selectedPeriodOverride={detailPeriodOverride}
             onSelectWeek={handleSelectWeek}
-            rowCount={showExpandedCalendar ? 4 : 1}
+            rowCount={showExpandedCalendar ? 3 : 1}
             currentPeriodStartDayIndex={CURRENT_PERIOD_START}
+            psFilter={undefined}
           />
 
           {/* Legend — 2 states: logged and no entry */}
           <div className="flex items-center gap-3 mt-2.5 justify-center flex-wrap">
             <div className="flex items-center gap-1.5">
               <div className="w-1.5 h-1.5 rounded-full bg-[#7bb3d4]" />
-              <span className="text-xs" style={{ color: '#000000' }}>Logged</span>
+              <span style={{ fontSize: 13, color: '#000000' }}>Entry added</span>
             </div>
             <div className="flex items-center gap-1.5">
-              <div className="w-1.5 h-1.5 rounded-full bg-slate-200" />
-              <span className="text-xs" style={{ color: '#000000' }}>No entry</span>
+              <div style={{ width: 6, height: 6, borderRadius: '50%', border: '1.5px solid #6b7280', background: 'transparent' }} />
+              <span style={{ fontSize: 13, color: '#000000' }}>No entry</span>
             </div>
           </div>
 
@@ -1572,44 +1950,28 @@ export function WeeklySubmit({
           <div className="flex justify-center mt-2">
             <button
               onClick={() => setShowExpandedCalendar(v => !v)}
-              className="flex items-center gap-1 px-3 py-1 rounded-full border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 transition-colors shadow-sm"
+              className="flex items-center gap-1.5 px-3 py-1 rounded-full border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 transition-colors shadow-sm"
             >
-              {showExpandedCalendar
-                ? <ChevronUp className="w-3 h-3" style={{ color: '#275a90' }} />
-                : <ChevronDown className="w-3 h-3" style={{ color: '#275a90' }} />}
+              <svg width="13" height="13" viewBox="0 0 14 14" fill="none" className="shrink-0">
+                <rect x="1" y="2.5" width="12" height="10.5" rx="1.5" stroke="#275a90" strokeWidth="1.2"/>
+                <path d="M1 5.5h12" stroke="#275a90" strokeWidth="1.2"/>
+                <path d="M4.5 1v3M9.5 1v3" stroke="#275a90" strokeWidth="1.2" strokeLinecap="round"/>
+              </svg>
               <span className="text-xs" style={{ color: '#275a90' }}>
                 {showExpandedCalendar ? 'Less' : 'More'}
               </span>
+              {showExpandedCalendar
+                ? <ChevronUp className="w-3 h-3" style={{ color: '#275a90' }} />
+                : <ChevronDown className="w-3 h-3" style={{ color: '#275a90' }} />}
             </button>
           </div>
         </div>
 
-        {/* Entries logged + status badge */}
-        <div className="flex items-center justify-between mt-3 mb-2">
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[26px] font-semibold leading-none" style={{ color: '#000000' }}>{displayEntriesLogged}</span>
-            <span className="text-xs" style={{ color: '#64748b' }}>entries</span>
-          </div>
-        </div>
-
-        {/* Hours bar */}
-        <div className="mb-3">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-sm" style={{ color: '#64748b' }}>Hours this week</span>
-            <span className="text-sm tabular-nums" style={{ color: '#000000', fontWeight: 600 }}>
-              {parseFloat(displayTotalHours.toFixed(1))}h&nbsp;/&nbsp;80h
-            </span>
-          </div>
-          <div className="w-full bg-[#f1f5f9] rounded-full h-2 overflow-hidden">
-            <div className="h-full rounded-full transition-all duration-500"
-              style={{ width: `${Math.min((displayTotalHours / 80) * 100, 100)}%`, background: displayTotalHours >= 80 ? '#f59e0b' : displayIsSubmitted ? '#00d492' : 'rgba(0,84,139,0.5)' }} />
-          </div>
-        </div>
 
         {/* ACGME Compliance card */}
         <button
           onClick={() => { setDrawerWeekIdx(null); setShowComplianceDrawer(true); }}
-          className="w-full flex items-center justify-between p-2.5 rounded-2xl transition-all active:scale-[0.98] hover:bg-slate-50"
+          className="w-full mt-3 flex items-center justify-between p-2.5 rounded-2xl transition-all active:scale-[0.98] hover:bg-slate-50"
           style={{ background: '#f8fafc', border: '1px solid #e2e8f0' }}
         >
           <div className="flex items-center gap-3">
@@ -1617,10 +1979,9 @@ export function WeeklySubmit({
               <CheckCircle className="w-4 h-4" style={{ color: compHasViolation ? '#dc2626' : compHasWarn ? '#b45309' : '#15803d' }} />
             </div>
             <div className="text-left">
-              <p className="text-sm font-semibold" style={{ color: '#000000' }}>ACGME Compliance</p>
+              <p className="text-sm font-semibold" style={{ color: '#000000' }}>Preview Compliance</p>
               <p className="text-sm mt-0.5" style={{ color: '#475569' }}>
-                4-wk avg {average4WeekHours.toFixed(1)}/80 hrs
-                {compHasViolation ? (windowHasViolation && !compRules.some(r => r.status === 'fail') ? ' · Violation in window' : ' · Violation') : compHasWarn ? ' · Needs review' : ' · All rules met'}
+                {compSummaryText}
               </p>
             </div>
           </div>
@@ -1635,11 +1996,10 @@ export function WeeklySubmit({
             style={{ background: '#ffffff', borderColor: '#275a90', color: '#000000', boxShadow: '0 2px 8px rgba(39,90,144,0.1)' }}
           >
             <Plus className="w-4 h-4" style={{ color: '#275a90' }} />
-            <span className="text-sm font-semibold tracking-tight">Log Time</span>
+            <span className="text-sm font-semibold tracking-tight">Add Entry</span>
           </button>
         )}
 
-        {/* Edit Timesheet button — shown for submitted weeks within the 2-week edit window */}
         {isLockedSubmitted && (
           <button
             onClick={() => setIsEditingSubmittedWeek(true)}
@@ -1657,7 +2017,8 @@ export function WeeklySubmit({
       <div className="space-y-3">
         {displayWeekDays.map((day, index) => {
           const isToday    = day.dateString === todayDateString;
-          const isAdding   = !isReadOnlyWeek && addingEntryForDay === day.dateString;
+          const isInactive = !!(day as any).isInactive;
+          const isAdding   = !isReadOnlyWeek && !isInactive && addingEntryForDay === day.dateString;
           const hasEntries = day.entries.length > 0;
           const absence    = day.absenceEntry;
           const isApprovedAbsence = !!absence;
@@ -1670,8 +2031,8 @@ export function WeeklySubmit({
               !dismissedSuggestions.has(`${day.dateString}-${i}`) &&
               !acceptedSuggestions.has(`${day.dateString}-${i}`)
             );
-          const showSuggested = !isReadOnlyWeek && !isAdding && !isApprovedAbsence && (!displayIsSubmitted || isEditingSubmittedWeek) && visibleSuggestions.length > 0;
-          const showFallback  = !isReadOnlyWeek && !isAdding && !isApprovedAbsence && (!displayIsSubmitted || isEditingSubmittedWeek) && !hasEntries && visibleSuggestions.length === 0;
+          const showSuggested = !isInactive && !isReadOnlyWeek && !isAdding && !isApprovedAbsence && (!displayIsSubmitted || isEditingSubmittedWeek) && visibleSuggestions.length > 0;
+          const showFallback  = !isInactive && !isReadOnlyWeek && !isAdding && !isApprovedAbsence && (!displayIsSubmitted || isEditingSubmittedWeek) && !hasEntries && visibleSuggestions.length === 0;
 
           // Carryover entries arriving into this day from the previous day
           const dayCarryovers = carryovers.get(day.dateString) || [];
@@ -1690,17 +2051,19 @@ export function WeeklySubmit({
                       <p className="text-base" style={{ color: isToday ? '#ffffff' : '#000000' }}>{day.dayNumber}</p>
                     </div>
                     <div>
-                      <p className="text-sm" style={{ color: '#000000' }}>{day.date.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p>
-                      <p className="text-xs" style={{ color: isApprovedAbsence ? '#64748b' : day.totalHours > 0 ? '#000000' : '#64748b' }}>
-                        {isApprovedAbsence
-                          ? (absence!.absenceType ?? 'Approved absence')
-                          : day.totalHours > 0
-                            ? `${day.totalHours.toFixed(1)} hrs logged${dayCarryovers.length > 0 ? ' + overnight hrs' : ''}`
-                            : dayCarryovers.length > 0 ? 'Overnight hours only' : 'No entries yet'}
+                      <p className="text-sm" style={{ color: '#000000' }}>{day.date.toLocaleDateString('en-GB', { weekday: 'long' })}, {day.date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}</p>
+                      <p className="text-xs" style={{ color: isInactive ? '#94a3b8' : isApprovedAbsence ? '#64748b' : day.totalHours > 0 ? '#000000' : '#64748b' }}>
+                        {isInactive
+                          ? 'Not active in program'
+                          : isApprovedAbsence
+                            ? (absence!.absenceType ?? 'Approved absence')
+                            : day.totalHours > 0
+                              ? `${day.totalHours.toFixed(1)}h`
+                              : dayCarryovers.length > 0 ? 'Overnight hours only' : 'No entries yet'}
                       </p>
                     </div>
                   </div>
-                  {!isReadOnlyWeek && (!displayIsSubmitted || isEditingSubmittedWeek) && !isAdding && (!isApprovedAbsence || absence?.absenceType === 'Away Conference') && (
+                  {!isInactive && !isReadOnlyWeek && (!displayIsSubmitted || isEditingSubmittedWeek) && !isAdding && (!isApprovedAbsence || absence?.absenceType === 'Away Conference') && (
                     <button onClick={() => openAddForm(day.dateString)}
                       className="w-11 h-11 rounded-lg flex items-center justify-center transition-all"
                       style={{ color: '#2c84c1', background: 'rgba(44,132,193,0.08)' }}>
@@ -1710,65 +2073,46 @@ export function WeeklySubmit({
 
                 </div>
 
-                {/* Approved absence card */}
-                {isApprovedAbsence && (() => {
-                  const ABSENCE_ICON_MAP: Record<string, React.ElementType> = {
-                    'Vacation': Umbrella,
-                    'Sick Leave': HeartPulse,
-                    'Educational Leave': BookOpen,
-                    'Personal Day': Coffee,
-                    'Away Conference': Plane,
-                    'Conference': BookOpen,
-                  };
-                  const AbsenceIcon = ABSENCE_ICON_MAP[absence!.absenceType ?? ''] ?? Umbrella;
-                  const isAwayConf = absence!.absenceType === 'Away Conference';
-                  return (
-                  <div className="rounded-xl p-3.5 flex items-center gap-3"
+                {/* Inactive day message */}
+                {isInactive && (
+                  <div className="flex items-center gap-2.5 px-3 py-3 rounded-xl"
                     style={{ background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-                    <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
-                      style={{ background: '#f1f5f9' }}>
-                      <AbsenceIcon className="w-4 h-4" style={{ color: '#64748b' }} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="text-sm font-medium" style={{ color: '#1e293b' }}>
-                          {absence!.absenceType ?? absence!.assignment ?? 'Approved Absence'}
-                        </p>
-                        <span className="text-xs px-1.5 py-0.5 rounded-full font-medium"
-                          style={{ background: '#e2e8f0', color: '#475569' }}>
-                          {absence!.shiftType === 'Approved' ? 'Approved' : absence!.shiftType ?? 'Approved'}
-                        </span>
-                      </div>
-                      <p className="text-xs mt-0.5" style={{ color: '#64748b' }}>
-                        {isAwayConf ? 'Absence on record · hours can still be logged' : 'No hours required · absence on record'}
-                      </p>
-                    </div>
+                    <Info className="w-4 h-4 shrink-0" style={{ color: '#94a3b8' }} />
+                    <p className="text-sm" style={{ color: '#64748b' }}>
+                      You were not active in this program on this day
+                    </p>
                   </div>
-                  );
-                })()}
+                )}
+
 
                 {/* Carryover from previous day's cross-midnight entry */}
                 {dayCarryovers.length > 0 && (
-                  <div className="space-y-2 mb-2">
+                  <div className={`space-y-2 mb-2${isApprovedAbsence ? ' mt-2' : ''}`}>
                     {dayCarryovers.map(sourceEntry => {
                       const { part2 } = crossMidnightSplit(sourceEntry.checkInTime, sourceEntry.checkOutTime!);
                       return (
                         <div key={`carry-${sourceEntry.id}`}
-                          className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 bg-[#ffffff99]">
-                          <div className="flex items-center gap-1.5 mb-1.5">
-                            <Sunrise className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                            <span className="text-xs font-medium text-slate-600">
-                              Overnight · continued from {new Date(sourceEntry.date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
-                            </span>
+                          className="p-3 rounded-xl border border-slate-200 bg-slate-50 bg-[#ffffff99]">
+                          {/* Row 1: assignment + hours (read-only, no edit/delete) */}
+                          <div className="flex items-center justify-between mb-0.5">
+                            <p className="text-sm font-medium truncate pr-2" style={{ color: '#000000' }}>{sourceEntry.assignment || sourceEntry.rotation}</p>
+                            <span className="text-sm font-semibold shrink-0" style={{ color: '#000000' }}>{formatHours(part2)}</span>
                           </div>
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-1.5">
-                              <Clock className="w-3 h-3 text-slate-400 shrink-0 bg-[#00000000]" />
-                              <span className="text-xs font-mono" style={{ color: '#000000' }}>Midnight → {fmt12(sourceEntry.checkOutTime!)}</span>
+                          {/* Row 2: overnight label (secondary) */}
+                          <p className="truncate mb-1.5" style={{ fontSize: 13, color: '#64748b' }}>
+                            Overnight · from {new Date(sourceEntry.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
+                          </p>
+                          {/* Row 3: work hours type chip */}
+                          {sourceEntry.shiftType && sourceEntry.shiftType !== 'Approved' && (
+                            <div className="mb-1.5">
+                              <span className="inline-block px-2 py-0.5 rounded-full" style={{ fontSize: 12, background: '#f1f5f9', color: '#475569' }}>{sourceEntry.shiftType}</span>
                             </div>
-                            <span className="text-xs font-semibold text-[#000000]">{formatHours(part2)}</span>
+                          )}
+                          {/* Row 4: time */}
+                          <div className="flex items-center gap-1.5">
+                            <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="font-mono" style={{ fontSize: 13, color: '#000000' }}>12:00 AM → {fmt12(sourceEntry.checkOutTime!)}</span>
                           </div>
-                          <p className="text-xs mt-1 pl-4 text-[#000000]">{sourceEntry.assignment || sourceEntry.rotation}</p>
                         </div>
                       );
                     })}
@@ -1776,70 +2120,119 @@ export function WeeklySubmit({
                 )}
 
                 {/* Existing entries */}
+                {/* Continuation cards from previous day's overnight entries */}
+                {(() => {
+                  const prevDay = index > 0 ? displayWeekDays[index - 1] : null;
+                  if (!prevDay) return null;
+                  const overnightEntries = prevDay.entries.filter(e => isOvernight(e));
+                  if (overnightEntries.length === 0) return null;
+                  const fromLabel = prevDay.date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+                  return (
+                    <div className={`space-y-2 mb-2${isApprovedAbsence ? ' mt-2' : ''}`}>
+                      {overnightEntries.map(entry => (
+                        <div key={`cont-${entry.id}`} className="p-3 rounded-xl border border-slate-200 bg-slate-50">
+                          <div className="flex items-center justify-between mb-1.5">
+                            <p className="text-sm font-medium" style={{ color: '#000000' }}>{entry.assignment || entry.rotation}</p>
+                            {entry.checkInTime && entry.checkOutTime && (
+                              <span className="text-sm font-semibold" style={{ color: '#000000' }}>
+                                {parseFloat(crossMidnightSplit(entry.checkInTime, entry.checkOutTime).part2.toFixed(1))}h
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="font-mono" style={{ fontSize: 13, color: '#374151' }}>12:00 AM – {fmt12(entry.checkOutTime!)}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
+
                 {hasEntries && (
-                  <div className="space-y-2 mb-2">
+                  <div className={`space-y-2 mb-2${isApprovedAbsence || dayCarryovers.length > 0 ? ' mt-2' : ''}`}>
                     {day.entries.map(entry =>
                       editingEntryId === entry.id ? (
-                        <div key={entry.id} className="p-3 bg-white border border-slate-200 rounded-xl shadow-sm space-y-3">
-                          <div className="flex items-center justify-between">
-                            <h4 className="text-sm" style={{ color: '#000000' }}>Edit Entry</h4>
-                            <div className="flex items-center gap-1">
-                              <button onClick={() => handleDeleteEntry(entry.id)} className="w-11 h-11 flex items-center justify-center hover:bg-red-50 rounded-lg text-slate-500 hover:text-red-400 transition-all"><Trash2 className="w-3.5 h-3.5" /></button>
-                              <button onClick={() => setEditingEntryId(null)} className="w-11 h-11 flex items-center justify-center hover:bg-slate-100 rounded-lg transition-all"><X className="w-4 h-4 text-slate-400" /></button>
-                            </div>
-                          </div>
-                          <CheckInSelectionForm
-                            assignment={editFormAssignment} site={editFormSite} workHoursType={editFormWorkHoursType}
-                            onAssignmentChange={setEditFormAssignment} onSiteChange={setEditFormSite} onWorkHoursTypeChange={setEditFormWorkHoursType} size="sm"
-                          />
-                          <div className="grid grid-cols-2 gap-2">
-                            <div>
-                              <label className="block text-sm mb-1.5" style={{ color: '#000000' }}>Check In</label>
-                              <TimeInput12 value={editFormCheckIn} onChange={setEditFormCheckIn} className="w-full" />
-                            </div>
-                            <div>
-                              <label className="block text-sm mb-1.5" style={{ color: '#000000' }}>
-                                Check Out {editCrossM && <span className="ml-1 text-xs bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded font-semibold border border-slate-200">+1 day</span>}
-                              </label>
-                              <TimeInput12 value={editFormCheckOut} onChange={setEditFormCheckOut} className="w-full" />
-                            </div>
-                          </div>
-                          {editCrossM && (() => {
-                            const { part1, part2 } = crossMidnightSplit(editFormCheckIn, editFormCheckOut);
-                            return (
-                              <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 space-y-1">
-                                <p className="text-sm font-medium text-slate-600">Overnight shift split</p>
-                                <div className="flex items-center gap-3 text-sm text-slate-500">
-                                  <span>Day 1: {fmt12(editFormCheckIn)} → Midnight ({formatHours(part1)})</span>
-                                  <span>Day 2: Midnight → {fmt12(editFormCheckOut)} ({formatHours(part2)})</span>
-                                </div>
+                        <div key={entry.id} className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+                          <div className="p-3 space-y-3">
+                            <div className="flex items-center justify-between">
+                              <h4 className="text-sm" style={{ color: '#000000' }}>Edit Entry</h4>
+                              <div className="flex items-center gap-1">
+                                <button onClick={() => handleDeleteEntry(entry.id)} className="w-11 h-11 flex items-center justify-center hover:bg-red-50 rounded-lg text-slate-500 hover:text-red-400 transition-all"><Trash2 className="w-3.5 h-3.5" /></button>
+                                <button onClick={() => setEditingEntryId(null)} className="w-11 h-11 flex items-center justify-center hover:bg-slate-100 rounded-lg transition-all"><X className="w-4 h-4 text-slate-400" /></button>
                               </div>
-                            );
-                          })()}
-                          {!editCrossM && (
-                            <div className="bg-slate-50 px-3 py-2 rounded-lg border border-slate-200 flex items-center justify-between">
-                              <span className="text-slate-600 text-sm">Total</span>
-                              <span className="text-sm font-semibold" style={{ color: '#000000' }}>{calculateTotalHours(editFormCheckIn, editFormCheckOut).toFixed(1)} hrs</span>
                             </div>
-                          )}
-                          <div className="flex gap-2 pt-1">
-                            <button onClick={() => setEditingEntryId(null)} className="px-3 py-2 bg-slate-100 rounded-lg text-sm" style={{ color: '#000000' }}>Dismiss</button>
-                            <button onClick={() => handleSaveEdit(entry.id)} className="flex-1 text-white py-2 px-3 rounded-lg text-sm" style={{ background: '#1b3950' }}>Save</button>
+                            <CheckInSelectionForm
+                              assignment={editFormAssignment} site={editFormSite} workHoursType={editFormWorkHoursType}
+                              onAssignmentChange={setEditFormAssignment} onSiteChange={setEditFormSite} onWorkHoursTypeChange={setEditFormWorkHoursType} size="sm"
+                            />
+                            {/* Time — side-by-side layout */}
+                            {(() => {
+                              const editTotalH = calculateTotalHours(editFormCheckIn, editFormCheckOut) + (editFormCheckOutNextDay ? 24 : 0);
+                              return (
+                                <div>
+                                  <p className="text-sm mb-3" style={{ color: '#111827', fontWeight: 500 }}>Time</p>
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <div>
+                                      <p className="text-sm mb-1.5" style={{ color: '#6b7280' }}>Start</p>
+                                      <TimeInput12 value={editFormCheckIn} onChange={setEditFormCheckIn} className="w-full" />
+                                    </div>
+                                    <div>
+                                      <p className="text-sm mb-1.5" style={{ color: '#6b7280' }}>End</p>
+                                      <TimeInput12 value={editFormCheckOut} onChange={setEditFormCheckOut} className="w-full" />
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center justify-between mt-2 py-2 pl-2 rounded-lg">
+                                    <div className="flex items-center gap-1.5">
+                                      <Clock className="w-3.5 h-3.5 shrink-0" style={{ color: '#9ca3af' }} />
+                                      <span className="text-sm tabular-nums" style={{ color: '#6b7280' }}>
+                                        Duration: <span style={{ color: '#111827' }}>{parseFloat(editTotalH.toFixed(1))}h</span>
+                                      </span>
+                                    </div>
+                                    <div
+                                      className="flex items-center gap-1.5 shrink-0 cursor-pointer select-none"
+                                      onClick={() => setEditFormCheckOutNextDay((v: boolean) => !v)}
+                                    >
+                                      <div className="relative rounded-full transition-colors" style={{ width: 36, height: 20, background: editFormCheckOutNextDay ? '#275a90' : '#dfe2e2' }}>
+                                        <div className="absolute top-0.5 rounded-full transition-all" style={{ width: 16, height: 16, background: editFormCheckOutNextDay ? '#ffffff' : '#869597', left: editFormCheckOutNextDay ? 18 : 2 }} />
+                                      </div>
+                                      <span className="text-sm" style={{ color: '#334041' }}>Next day</span>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                          </div>
+                          <div className="border-t border-slate-100 grid grid-cols-2 divide-x divide-slate-100">
+                            <button onClick={() => setEditingEntryId(null)} className="min-h-[48px] text-sm flex items-center justify-center gap-1.5 hover:bg-slate-50 transition-colors" style={{ color: '#6b7280' }}>
+                              <X className="w-3.5 h-3.5" /><span>Dismiss</span>
+                            </button>
+                            <button onClick={() => handleSaveEdit(entry.id)} className="min-h-[48px] text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-slate-50 transition-colors" style={{ color: '#275a90' }}>
+                              <Check className="w-3.5 h-3.5" /><span>Save</span>
+                            </button>
                           </div>
                         </div>
                       ) : (
                         <div key={entry.id}
-                          className={`p-3 rounded-xl border relative ${!entry.checkOutTime ? 'bg-amber-50/60 border-amber-200' : 'bg-slate-50 border-slate-200'} bg-[#ffffff4d]`}>
-                          <div className="flex items-start justify-between mb-2">
-                            <div className="flex-1 min-w-0 pr-2">
-                              <p className="text-sm" style={{ color: '#000000' }}>{entry.assignment || entry.rotation}</p>
-                              {entry.assignment && <p className="text-slate-600 text-sm">{entry.rotation}</p>}
-                            </div>
-                            <div className="flex items-center gap-0.5 shrink-0">
+                          onClick={isInEditWindow && editingEntryId !== entry.id ? () => handleEditClick(entry) : undefined}
+                          className={`p-3 rounded-2xl border relative ${!entry.checkOutTime ? 'bg-amber-50/60 border-amber-200' : !isInEditWindow ? 'border-[#e2e8f0]' : 'bg-slate-50 border-slate-200'} ${isInEditWindow ? 'cursor-pointer active:scale-[0.99] transition-transform' : ''}`}
+                          style={!isInEditWindow ? { background: '#f8fafc' } : {}}>
+                          {/* Row 1: assignment + hours + lock/actions */}
+                          <div className="flex items-center justify-between mb-1.5">
+                            <p className="text-sm font-medium truncate pr-2" style={{ color: '#000000' }}>{entry.assignment || entry.rotation}</p>
+                            <div className="flex items-center gap-1 shrink-0">
                               {entry.totalHours != null && (
-                                <span className="text-sm font-semibold mr-1" style={{ color: '#000000' }}>{entry.totalHours.toFixed(1)}h</span>
+                                <span className="text-sm font-semibold" style={{ color: '#000000' }}>
+                                  {parseFloat((isOvernight(entry) && entry.checkInTime && entry.checkOutTime
+                                    ? crossMidnightSplit(entry.checkInTime, entry.checkOutTime).part1
+                                    : entry.totalHours).toFixed(1))}h
+                                </span>
                               )}
-                              {!isReadOnlyWeek && (
+                              {!isInEditWindow ? (
+                                <svg width={10} height={14} viewBox="0 0 12 17" fill="none" style={{ opacity: 0.5 }}>
+                                  <path d="M3 4V6H9V4C9 2.34375 7.65625 1 6 1C4.34375 1 3 2.34375 3 4ZM2 6V4C2 1.79063 3.79063 0 6 0C8.20937 0 10 1.79063 10 4V6C11.1031 6 12 6.89688 12 8V15C12 16.1031 11.1031 17 10 17H2C0.896875 17 0 16.1031 0 15V8C0 6.89688 0.896875 6 2 6ZM1 8V15C1 15.5531 1.44687 16 2 16H10C10.5531 16 11 15.5531 11 15V8C11 7.44687 10.5531 7 10 7H2C1.44687 7 1 7.44687 1 8Z" fill="#334041" />
+                                </svg>
+                              ) : (
                                 <>
                                   <button onClick={() => handleEditClick(entry)} className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-[#1b3950] hover:bg-slate-100 transition-all"><Pencil className="w-3.5 h-3.5" /></button>
                                   <button onClick={() => handleDeleteEntry(entry.id)} className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-50 transition-all"><Trash2 className="w-3.5 h-3.5" /></button>
@@ -1847,17 +2240,21 @@ export function WeeklySubmit({
                               )}
                             </div>
                           </div>
-                          {/* Time display (handles cross-midnight split) */}
+                          {/* Row 2: location */}
+                          {entry.location && (
+                            <div className="flex items-center gap-1 mb-1.5" style={{ fontSize: 13, color: '#64748b' }}>
+                              <MapPin className="w-3 h-3 shrink-0" />
+                              <span>{entry.location}</span>
+                            </div>
+                          )}
+                          {/* Row 3: work hours type chip */}
+                          {entry.shiftType && entry.shiftType !== 'Approved' && (
+                            <div className="mb-1.5">
+                              <span className="inline-block px-2 py-0.5 rounded-full" style={{ fontSize: 12, background: '#f1f5f9', color: '#475569' }}>{entry.shiftType}</span>
+                            </div>
+                          )}
+                          {/* Row 4: time */}
                           {renderEntryTimeRow(entry)}
-                          {/* Location + shift type */}
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-sm text-slate-600">
-                            {entry.location && (
-                              <div className="flex items-center gap-1"><MapPin className="w-3 h-3" /><span style={{ color: '#000000' }}>{entry.location}</span></div>
-                            )}
-                            {entry.shiftType && entry.shiftType !== 'Standard' && (
-                              <div className="flex items-center gap-1"><Moon className="w-3 h-3" /><span>{entry.shiftType}</span></div>
-                            )}
-                          </div>
                         </div>
                       )
                     )}
@@ -1866,7 +2263,7 @@ export function WeeklySubmit({
 
                 {/* Add form */}
                 {isAdding && (
-                  <AddEntryForm title={hasEntries ? 'Add Another Entry' : 'Log Entry'} onClose={() => setAddingEntryForDay(null)} />
+                  <AddEntryForm title="Add Entry" onClose={() => setAddingEntryForDay(null)} />
                 )}
 
                 {/* Suggested entry cards (multiple per day supported) */}
@@ -1895,19 +2292,67 @@ export function WeeklySubmit({
                 )}
 
                 {/* Fallback after all suggestions dismissed (or weekend with no suggestions) */}
-                {showFallback && (
-                  <div className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border border-dashed border-slate-200">
-                    <span className="w-4 h-4 rounded-full border border-slate-300 flex items-center justify-center shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-slate-300" />
-                    </span>
-                    <span className="text-slate-600 text-sm italic">No entry logged for this day</span>
-                  </div>
-                )}
               </div>
             </div>
           );
         })}
       </div>
+
+      {/* ── Submission notes (shown for submitted weeks with saved notes) ── */}
+      {displayIsSubmitted && (() => {
+        const ref = weekEntries[0];
+        const note = ref?.submissionNote;
+        const vNotes: { message: string; reason: string; comment: string }[] | undefined =
+          ref?.violationNotes ?? activeScenario?.submissionNotes;
+        if (!note && (!vNotes || vNotes.length === 0)) return null;
+        return (
+          <div className="rounded-2xl overflow-hidden bg-white" style={{ border: '1px solid #e2e8f0' }}>
+            {/* Header */}
+            <div className="flex items-center gap-2 px-4 pt-3.5 pb-3">
+              <div className="w-5 h-5 rounded-md flex items-center justify-center shrink-0" style={{ background: '#f1f5f9' }}>
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+                  <path d="M1 1.75C1 1.336 1.336 1 1.75 1h8.5c.414 0 .75.336.75.75v8.978a.25.25 0 01-.388.208L6 8.22l-4.612 2.716A.25.25 0 011 10.728V1.75z" fill="#64748b"/>
+                </svg>
+              </div>
+              <p className="text-sm font-semibold" style={{ color: '#0f172a' }}>Submission notes</p>
+            </div>
+
+            {/* Violation note items */}
+            {vNotes && vNotes.length > 0 && (
+              <div className="px-4 pb-1 space-y-2">
+                {vNotes.map((vn, i) => (
+                  <div key={i} className="rounded-xl px-3 py-2.5" style={{ background: '#f8fafc', border: '1px solid #f1f5f9' }}>
+                    {/* Flag label */}
+                    <div className="flex items-center gap-1.5 mb-1.5">
+                      <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+                        <path d="M2 1v10M2 2l7 1.5L2 5" stroke="#94a3b8" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+                      </svg>
+                      <p className="text-xs" style={{ color: '#94a3b8' }}>{vn.message}</p>
+                    </div>
+                    {/* Reason chip */}
+                    <span className="inline-block text-xs px-2 py-0.5 rounded-full mb-1.5 font-medium" style={{ background: '#e0f2fe', color: '#0369a1' }}>
+                      {vn.reason}
+                    </span>
+                    {/* Comment */}
+                    {vn.comment && (
+                      <p className="text-sm leading-snug" style={{ color: '#334155' }}>{vn.comment}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* General note */}
+            {note && (
+              <div className={`px-4 py-3 ${vNotes && vNotes.length > 0 ? 'border-t border-slate-100 mt-1' : ''}`}>
+                <p className="text-xs mb-1" style={{ color: '#94a3b8' }}>Note to program</p>
+                <p className="text-sm leading-snug" style={{ color: '#334155' }}>{note}</p>
+              </div>
+            )}
+            <div className="h-3" />
+          </div>
+        );
+      })()}
 
       {/* ACGME compliance drawer — list + week drill-down */}
       {showComplianceDrawer && createPortal(
@@ -1927,13 +2372,15 @@ export function WeeklySubmit({
               <div className="px-5 pt-2 pb-3 shrink-0 border-b border-slate-100">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="font-semibold text-base" style={{ color: '#000000' }}>Rotation Period Breakdown</p>
-                    <p className="text-xs mt-0.5" style={{ color: '#000000' }}>{currentRotation}</p>
+                    <p className="font-semibold text-base" style={{ color: '#000000' }}>Timesheet breakdown</p>
+                    <p className="text-xs mt-0.5" style={{ color: '#000000' }}>{(() => {
+                      const start = new Date(drawerRawWeeks[0].weekOf);
+                      const end = new Date(drawerRawWeeks[3].weekOf); end.setDate(end.getDate() + 6);
+                      const fmt = (d: Date) => `${String(d.getDate()).padStart(2, '0')} ${d.toLocaleDateString('en-US', { month: 'short' })}, ${d.getFullYear()}`;
+                      return `${fmt(start)} – ${fmt(end)}`;
+                    })()}</p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 rounded-full text-xs" style={{ background: '#f1f5f9', color: '#000000' }}>
-                      Avg: {drawerAvg4.toFixed(1)} hrs/wk
-                    </span>
                     <button onClick={() => { setShowComplianceDrawer(false); setDrawerWeekIdx(null); }} className="w-11 h-11 rounded-full bg-slate-100 flex items-center justify-center hover:bg-slate-200 transition-colors">
                       <X className="w-4 h-4" style={{ color: '#000000' }} />
                     </button>
@@ -1955,8 +2402,8 @@ export function WeeklySubmit({
                       <div className="flex items-center gap-2">
                         <p className="font-semibold text-base" style={{ color: '#000000' }}>Week {drawerWeekIdx + 1} Compliance</p>
                         {w.isSubmitted
-                          ? <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#dcfce7', color: '#000000' }}>Submitted</span>
-                          : <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#fef3c7', color: '#000000' }}>Unsubmitted</span>
+                          ? <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#dcfce7', color: '#475569' }}>Submitted</span>
+                          : <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#f1f5f9', color: '#475569' }}>Unsubmitted</span>
                         }
                       </div>
                       <p className="text-xs mt-0.5" style={{ color: '#000000' }}>{w.weekLabel}</p>
@@ -1975,70 +2422,86 @@ export function WeeklySubmit({
 
                 {/* ── Weekly hours history ─────────────────────────────── */}
                 <div className="px-5 pt-3 pb-4 space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">Weekly Hours</p>
                 {drawerRotation4Weeks.map((week, idx) => {
-                  const over = week.totalHours > 80;
-                  const warn = !over && week.totalHours > 75;
-                  const wp = Math.min((week.totalHours / 80) * 100, 100);
                   const curr = week.weekOf === drawerAnchorMonday;
                   const sc = week.scenarioOffset !== undefined ? PAST_SCENARIOS[week.scenarioOffset] : undefined;
-                  // Compute violation description from scenario data or real entries
-                  const violationDesc = (() => {
-                    if (!week.hasViolation) return null;
-                    if (sc?.violationNote) return sc.violationNote;
-                    const daysWorked = sc ? sc.pattern.filter(Boolean).length : 0;
-                    if (daysWorked >= 7) return 'No day off in a 7-day period — ACGME requires at least 1 day off per week';
-                    if (week.totalHours > 80) return `${week.totalHours.toFixed(0)} hrs this week exceeds 80-hour limit`;
-                    if (drawerAvg4 > 80) return `4-week average ${drawerAvg4.toFixed(1)} hrs/wk exceeds 80-hour limit`;
-                    return 'Compliance rule violation detected';
-                  })();
+
+                  // Build specific violation bullets for this week
+                  const violationBullets: { icon: 'circle' | 'triangle' | 'potential'; text: string }[] = [];
+                  const hasLongShift = sc?.perDayOverrides && Object.values(sc.perDayOverrides).some(d => d.totalHours > 24);
+                  if (hasLongShift || sc?.hasBreakViolation) {
+                    violationBullets.push({ icon: 'circle', text: 'Missed 14h break after 24h call' });
+                  }
+                  if (sc?.violationNote) {
+                    violationBullets.push({ icon: 'circle', text: sc.violationNote });
+                  }
+                  if (sc && sc.pattern.filter(Boolean).length >= 7) {
+                    violationBullets.push({ icon: 'circle', text: 'No day off in 7-day period' });
+                  }
+                  if (week.totalHours > 80) {
+                    violationBullets.push({ icon: 'potential', text: 'Over 80h weekly limit' });
+                  }
+                  const hasBullets = violationBullets.length > 0;
+                  const isPotential = !week.hasViolation && week.hasPotentialViolation;
+
+                  const cardBg = curr ? 'rgba(0,84,139,0.04)' : '#f8fafc';
+                  const cardBorder = curr ? '1px solid rgba(0,84,139,0.15)' : '1px solid #f1f5f9';
+
                   return (
                     <button
                       key={idx}
-                      onClick={() => setDrawerWeekIdx(idx)}
+                      onClick={() => {
+                        setShowComplianceDrawer(false);
+                        setDrawerWeekIdx(null);
+                        setActiveTab('log-hours');
+                        handleSelectWeek(week.weekOf);
+                      }}
                       className="w-full text-left rounded-xl p-3.5 transition-all active:scale-[0.98] hover:shadow-sm"
-                      style={{ background: curr ? 'rgba(0,84,139,0.05)' : '#f8fafc', border: curr ? '1px solid rgba(0,84,139,0.15)' : week.hasViolation ? '1px solid #fca5a5' : (!week.isSubmitted && week.hasPotentialViolation) ? '1px solid #fde68a' : '1px solid #f1f5f9' }}
+                      style={{ background: cardBg, border: cardBorder }}
                     >
-                      <div className="flex items-center justify-between mb-2">
+                      {/* Row 1: week label + badge + hours + arrow */}
+                      <div className="flex items-center justify-between mb-1">
                         <div className="flex items-center gap-2">
                           <span className="text-sm" style={{ color: '#000000' }}>Week {idx + 1}</span>
-                          {curr && !week.isSubmitted && (
-                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#fef3c7', color: '#000000' }}>Unsubmitted</span>
-                          )}
-                          {curr && week.isSubmitted && (
-                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#dcfce7', color: '#000000' }}>Submitted</span>
-                          )}
-                          {!curr && !week.isSubmitted && week.totalHours > 0 && (
-                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#fef3c7', color: '#000000' }}>Unsubmitted</span>
-                          )}
-                          {!curr && week.isSubmitted && !week.hasViolation && (
-                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#dcfce7', color: '#000000' }}>Submitted</span>
-                          )}
-                          {week.hasViolation && (
-                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#fee2e2', color: '#000000' }}>
-                              Violation
-                            </span>
-                          )}
-                          {week.hasPotentialViolation && !week.isSubmitted && (
-                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#f1f5f9', color: '#000000' }}>Potential violation</span>
-                          )}
+                          {week.isSubmitted ? (
+                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#dcfce7', color: '#475569' }}>Submitted</span>
+                          ) : week.totalHours > 0 ? (
+                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ background: '#f1f5f9', color: '#475569' }}>Unsubmitted</span>
+                          ) : null}
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm" style={{ color: '#000000' }}>{week.totalHours.toFixed(1)} hrs</span>
-                          <ChevronRight className="w-4 h-4" style={{ color: '#000000', opacity: 0.4 }} />
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm" style={{ color: '#000000' }}>{week.totalHours.toFixed(1)}h</span>
+                          <ChevronRight className="w-4 h-4" style={{ color: '#94a3b8' }} />
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 mb-1.5">
-                        <div className="flex-1 rounded-full overflow-hidden" style={{ height: '5px', background: '#e2e8f0' }}>
-                          <div className="h-full rounded-full transition-all duration-500" style={{ width: `${wp}%`, background: week.hasViolation ? '#ef4444' : week.hasPotentialViolation || over || warn ? '#f59e0b' : '#10b981' }} />
+                      {/* Row 2: date range */}
+                      <p className="mb-2" style={{ fontSize: 13, color: '#475569' }}>{week.weekLabel}</p>
+                      {/* Row 3+: violation bullets or status */}
+                      {!week.isSubmitted ? (
+                        <span style={{ fontSize: 13, color: '#6b7280' }}>Rules will be checked after submission</span>
+                      ) : hasBullets ? (
+                        <div className="space-y-1">
+                          {violationBullets.map((b, bi) => (
+                            <div key={bi} className="flex items-center gap-1.5">
+                              {b.icon === 'circle'
+                                ? <AlertCircle className="w-3.5 h-3.5 shrink-0" style={{ color: '#dc2626' }} />
+                                : b.icon === 'potential'
+                                ? <HelpCircle className="w-3.5 h-3.5 shrink-0" style={{ color: '#d97706' }} />
+                                : <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: '#dc2626' }} />
+                              }
+                              <span style={{ fontSize: 13, color: '#000000' }}>{b.text}</span>
+                            </div>
+                          ))}
                         </div>
-                        <span className="text-xs tabular-nums w-7 text-right" style={{ color: '#000000' }}>{wp.toFixed(0)}%</span>
-                      </div>
-                      <p className="text-xs" style={{ color: '#000000' }}>{week.weekLabel}</p>
-                      {violationDesc && (
-                        <div className="flex items-start gap-1.5 mt-1.5">
-                          <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" style={{ color: '#dc2626' }} />
-                          <p className="text-xs" style={{ color: '#000000' }}>{violationDesc}</p>
+                      ) : isPotential ? (
+                        <div className="flex items-center gap-1.5">
+                          <HelpCircle className="w-3.5 h-3.5 shrink-0" style={{ color: '#d97706' }} />
+                          <span style={{ fontSize: 13, color: '#000000' }}>Over 80h weekly limit</span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <CheckCircle className="w-3.5 h-3.5 shrink-0" style={{ color: '#16a34a' }} />
+                          <span style={{ fontSize: 13, color: '#000000' }}>All rules met</span>
                         </div>
                       )}
                     </button>
@@ -2046,12 +2509,16 @@ export function WeeklySubmit({
                 })}
                 <div className="grid grid-cols-2 gap-2.5 pt-1">
                   <div className="rounded-xl p-3" style={{ background: '#f8fafc', border: '1px solid #f1f5f9' }}>
-                    <p className="text-xs uppercase tracking-wider mb-0.5" style={{ color: '#000000' }}>Total (4 weeks)</p>
-                    <p className="text-sm font-semibold" style={{ color: '#000000' }}>{drawerTotal4.toFixed(1)} <span className="text-xs font-normal" style={{ color: '#000000' }}>hrs</span></p>
+                    <p className="text-xs uppercase tracking-wider mb-0.5" style={{ color: '#000000' }}>Average/Week</p>
+                    <p className="text-sm" style={{ color: '#000000' }}>{drawerAvg4.toFixed(1)} <span className="text-xs" style={{ color: '#475569' }}>h</span></p>
                   </div>
                   <div className="rounded-xl p-3" style={{ background: '#f8fafc', border: '1px solid #f1f5f9' }}>
-                    <p className="text-xs uppercase tracking-wider mb-0.5" style={{ color: '#000000' }}>Average/Week</p>
-                    <p className="text-sm font-semibold" style={{ color: '#000000' }}>{drawerAvg4.toFixed(1)} <span className="text-xs font-normal" style={{ color: '#000000' }}>hrs</span></p>
+                    <p className="text-xs uppercase tracking-wider mb-0.5" style={{ color: '#000000' }}>Days Off</p>
+                    <p className="text-sm" style={{ color: '#000000' }}>{drawerRawWeeks.reduce((s, w) => {
+                      const sc = w.scenarioOffset !== undefined ? PAST_SCENARIOS[w.scenarioOffset] : CURRENT_PERIOD_SCENARIO;
+                      const daysOff = sc ? sc.pattern.filter(v => !v).length : (7 - w.effectiveDays);
+                      return s + daysOff;
+                    }, 0)} <span className="text-xs" style={{ color: '#475569' }}>days</span></p>
                   </div>
                 </div>
                 </div>
@@ -2062,40 +2529,36 @@ export function WeeklySubmit({
             {drawerWeekIdx !== null && (() => {
               const w = drawerRotation4Weeks[drawerWeekIdx];
               const realEntries = workEntries.filter(e => e.weekOf === w.weekOf && !e.isDayOff);
-              const sc = w.scenarioOffset !== undefined ? PAST_SCENARIOS[w.scenarioOffset] : undefined;
+              const sc = w.scenarioOffset !== undefined ? PAST_SCENARIOS[w.scenarioOffset] : CURRENT_PERIOD_SCENARIO;
               // Fall back to scenario entries when no real data for past weeks
               const wEntries = realEntries.length > 0
                 ? realEntries
                 : (sc ? generateScenarioEntries(w.weekOf, sc) : []);
-              const wTotalHours = wEntries.reduce((s, e) => s + (e.totalHours || 0), 0);
+              const rawWTotalHours = wEntries.reduce((s, e) => s + (e.totalHours || 0), 0);
+              const wTotalHours = sc?.weeklyHoursOverride ?? rawWTotalHours;
               const wWorkedDays = new Set(wEntries.map(e => e.date)).size;
               const wMaxShift   = wEntries.reduce((max, e) => Math.max(max, e.totalHours || 0), 0);
               const wSorted     = [...wEntries].filter(e => e.checkInTime && e.checkOutTime)
                 .sort((a, b) => (a.date + a.checkInTime! < b.date + b.checkInTime! ? -1 : 1));
 
               const r1: CompRule = (() => {
-                if (drawerAvg4 > 80) return { label: 'Max 80 hours/week (4-week rolling average)', status: 'fail', detail: `4-week avg: ${drawerAvg4.toFixed(1)} hrs/wk — confirmed violation` };
-                if (wTotalHours > 80) {
-                  if (w.isSubmitted) return { label: 'Max 80 hours/week (4-week rolling average)', status: 'pass', detail: `This week: ${wTotalHours.toFixed(1)} hrs · 4-week avg: ${drawerAvg4.toFixed(1)} hrs/wk — within limit` };
-                  return { label: 'Max 80 hours/week (4-week rolling average)', status: 'warn', detail: `This week: ${wTotalHours.toFixed(1)} hrs — above per-week average (4-week avg: ${drawerAvg4.toFixed(1)} hrs/wk)` };
-                }
-                if (drawerAvg4 > 75 && !w.isSubmitted) return { label: 'Max 80 hours/week (4-week rolling average)', status: 'warn', detail: `4-week avg: ${drawerAvg4.toFixed(1)} hrs/wk — approaching 80h limit` };
-                return { label: 'Max 80 hours/week (4-week rolling average)', status: 'pass', detail: `4-week avg: ${drawerAvg4.toFixed(1)} hrs/wk · this week: ${wTotalHours.toFixed(1)} hrs` };
+                if (drawerAvg4 > 80) return { label: 'Max 80h/week avg', status: 'fail', detail: `${wTotalHours.toFixed(1)}h worked this week` };
+                if (wTotalHours > 80) return { label: 'Max 80h/week avg', status: 'warn', detail: `${wTotalHours.toFixed(1)}h worked this week` };
+                return { label: 'Max 80h/week avg', status: 'pass', detail: `${wTotalHours.toFixed(1)}h worked this week` };
               })();
 
               const r2: CompRule = wWorkedDays >= 7
-                ? { label: '1 day off in 7', status: 'fail', detail: 'No day off — 1 required per 7-day period' }
-                : { label: '1 day off in 7', status: 'pass', detail: `${7 - wWorkedDays} day${7 - wWorkedDays !== 1 ? 's' : ''} off this week` };
+                ? { label: '1 day off in 7', status: 'fail', detail: '0 days off recorded' }
+                : { label: '1 day off in 7', status: 'pass', detail: `${7 - wWorkedDays} day${7 - wWorkedDays !== 1 ? 's' : ''} off recorded` };
 
               const r3: CompRule = (() => {
-                if (wMaxShift > 24) return { label: 'Max 24-hour continuous duty', status: 'fail', detail: `${wMaxShift.toFixed(1)} hrs logged — over limit` };
-                if (wMaxShift >= 20) return { label: 'Max 24-hour continuous duty', status: 'warn', detail: `${wMaxShift.toFixed(1)} hrs logged (approaching limit)` };
-                return { label: 'Max 24-hour continuous duty', status: 'pass', detail: wMaxShift > 0 ? `${wMaxShift.toFixed(1)} hrs max shift` : 'No shifts logged' };
+                if (wMaxShift > 24) return { label: 'Max 24h continuous duty', status: 'fail', detail: `${wMaxShift.toFixed(1)}h longest shift` };
+                return { label: 'Max 24h continuous duty', status: 'pass', detail: wMaxShift > 0 ? `${wMaxShift.toFixed(1)}h longest shift` : 'No shifts added' };
               })();
 
               const r4: CompRule = (() => {
                 const longShifts = wSorted.filter(e => (e.totalHours || 0) >= 16);
-                if (longShifts.length === 0) return { label: '14-hour break after 24-hour call', status: 'pass', detail: 'No extended call this week' };
+                if (longShifts.length === 0) return { label: '14h break after 24h call', status: 'pass', detail: 'No 24h calls' };
                 let shortest = Infinity;
                 for (const ls of longShifts) {
                   const idx2 = wSorted.findIndex(e => e.id === ls.id);
@@ -2106,15 +2569,24 @@ export function WeeklySubmit({
                   const gap = ((ch * 60 + cm) - (ph * 60 + pm) + 24 * 60) % (24 * 60) / 60;
                   shortest = Math.min(shortest, gap);
                 }
-                if (shortest === Infinity) return { label: '14-hour break after 24-hour call', status: 'pass', detail: 'No next shift after extended call' };
-                if (shortest < 14) return { label: '14-hour break after 24-hour call', status: 'fail', detail: `${shortest.toFixed(1)} hr break (need ≥14)` };
-                return { label: '14-hour break after 24-hour call', status: 'pass', detail: `${shortest.toFixed(1)} hr break after extended call` };
+                if (shortest === Infinity) return { label: '14h break after 24h call', status: 'pass', detail: 'No 24h calls' };
+                if (shortest < 14) return { label: '14h break after 24h call', status: 'fail', detail: `${shortest.toFixed(1)}h shortest break` };
+                return { label: '14h break after 24h call', status: 'pass', detail: `${shortest.toFixed(1)}h shortest break` };
               })();
 
               const r5: CompRule = (() => {
-                if (wMaxShift > 28) return { label: 'Max 28-hour shift (with 4-hour handoff)', status: 'fail', detail: `${wMaxShift.toFixed(1)} hrs — over 28-hr limit` };
-                if (wMaxShift >= 24) return { label: 'Max 28-hour shift (with 4-hour handoff)', status: 'warn', detail: `${wMaxShift.toFixed(1)} hrs — handoff window only` };
-                return { label: 'Max 28-hour shift (with 4-hour handoff)', status: 'pass', detail: wMaxShift > 0 ? `${wMaxShift.toFixed(1)} hrs max shift` : 'No shifts logged' };
+                if (wSorted.length < 2) return { label: '8h break after work period', status: 'pass', detail: 'No consecutive shifts' };
+                let minBreak = Infinity;
+                for (let i = 0; i < wSorted.length - 1; i++) {
+                  const a = wSorted[i], b = wSorted[i + 1];
+                  if (!a.checkOutTime || !b.checkInTime) continue;
+                  const [ph, pm] = a.checkOutTime.split(':').map(Number);
+                  const [ch, cm] = b.checkInTime.split(':').map(Number);
+                  const gap = ((ch * 60 + cm) - (ph * 60 + pm) + 24 * 60) % (24 * 60) / 60;
+                  minBreak = Math.min(minBreak, gap);
+                }
+                if (minBreak < 8) return { label: '8h break after work period', status: 'fail', detail: `${minBreak.toFixed(1)}h shortest break` };
+                return { label: '8h break after work period', status: 'pass', detail: minBreak < Infinity ? `${minBreak.toFixed(1)}h shortest break` : 'No consecutive shifts' };
               })();
 
               const wRules: CompRule[] = [r1, r2, r3, r4, r5];
@@ -2130,50 +2602,44 @@ export function WeeklySubmit({
                 setDetailPartialDayCount(7);
               };
               return (
-                <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2">
-                  {wRules.map((rule, i) => {
-                    const isPass = rule.status === 'pass';
-                    const isWarn = rule.status === 'warn';
-                    const isFail = rule.status === 'fail';
-                    return (
-                      <div key={i} className="flex items-start gap-3 py-2.5">
-                        <div className="shrink-0 mt-0.5">
-                          {isPass && (
-                            <div className="w-5 h-5 rounded-full flex items-center justify-center" style={{ background: '#15803d' }}>
-                              <svg width="11" height="11" viewBox="0 0 11 11" fill="none">
-                                <path d="M2.5 5.5l2 2 4-4" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                              </svg>
+                <div className="flex-1 overflow-y-auto px-5 py-4">
+                  {!w.isSubmitted ? (
+                    <div className="flex items-center gap-2 py-3">
+                      <span className="text-sm" style={{ color: '#6b7280' }}>Rules will be checked after submission</span>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {wRules.map((rule, i) => {
+                        const isPass = rule.status === 'pass';
+                        const isWarn = rule.status === 'warn';
+                        const isFail = rule.status === 'fail';
+                        return (
+                          <div key={i} className={`flex items-start gap-3 px-3 py-3 rounded-lg ${isFail ? 'bg-red-50' : isWarn ? 'bg-amber-50' : ''}`}>
+                            <div className="shrink-0 mt-0.5">
+                              {isPass && <IconCheck size={16} />}
+                              {isWarn && <IconQuestion size={16} />}
+                              {isFail && <IconAlert size={16} />}
                             </div>
-                          )}
-                          {isWarn && (
-                            <div className="w-5 h-5 rounded-full flex items-center justify-center" style={{ background: '#b45309' }}>
-                              <span style={{ color: 'white', fontSize: '12px', fontWeight: 700, lineHeight: 1 }}>!</span>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm leading-snug" style={{ color: '#000000' }}>{rule.label}</p>
+                              {(isFail || isWarn) && (
+                                <p className="text-sm mt-0.5" style={{ color: '#475569' }}>{rule.detail}</p>
+                              )}
+                              {(isFail || isWarn) && (
+                                <button
+                                  onClick={navigateToWeek}
+                                  className="flex items-center gap-1 mt-1 text-xs py-2 -mb-1"
+                                  style={{ color: '#275a90' }}
+                                >
+                                  View submission details <ChevronRight className="w-3 h-3" />
+                                </button>
+                              )}
                             </div>
-                          )}
-                          {isFail && (
-                            <div className="w-5 h-5 rounded-full flex items-center justify-center" style={{ background: '#dc2626' }}>
-                              <span style={{ color: 'white', fontSize: '12px', fontWeight: 700, lineHeight: 1 }}>!</span>
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium leading-snug" style={{ color: '#000000' }}>{rule.label}</p>
-                          {!isPass && (
-                            <p className="text-sm mt-0.5" style={{ color: '#475569' }}>{rule.detail}</p>
-                          )}
-                          {(isFail || isWarn) && (
-                            <button
-                              onClick={navigateToWeek}
-                              className="flex items-center gap-1 mt-1.5 text-xs"
-                              style={{ color: '#275a90' }}
-                            >
-                              View submission details <ChevronRight className="w-3 h-3" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -2183,70 +2649,94 @@ export function WeeklySubmit({
       )}
 
 
-      {/* ── ACGME compliance tracker (editable + submitted weeks) ──────────── */}
-      {!isReadOnlyWeek && (
-        <div className="mb-4 rounded-2xl bg-white p-4" style={{ border: '1px solid #e2e8f0' }}>
-          <div className="mb-3">
-            <p className="text-xs uppercase tracking-wider" style={{ color: '#475569', fontWeight: 600 }}>
-              ACGME · This Week
-            </p>
-          </div>
-          <div className="space-y-2">
-            {compRules.map((rule, i) => {
-              const isFail = rule.status === 'fail';
-              const isWarn = rule.status === 'warn';
-              const isPass = rule.status === 'pass';
-              const hideDetailWhenPass = i === 3 || i === 4;
-              const isConfirmed = isFail && displayIsSubmitted && !isEditingSubmittedWeek;
-              return (
-                <div key={i} className="flex items-start gap-2.5">
-                  <div className="w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5"
-                    style={{ background: isFail ? '#dc2626' : isWarn ? '#b45309' : '#15803d' }}>
-                    {isPass
-                      ? <span style={{ color: 'white', fontSize: '9px', fontWeight: 700, lineHeight: 1 }}>✓</span>
-                      : <span style={{ color: 'white', fontSize: '10px', fontWeight: 700, lineHeight: 1 }}>!</span>
-                    }
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm" style={{ color: '#000000', fontWeight: isFail || isWarn ? 600 : 400 }}>{rule.label}</p>
-                      {isConfirmed && (
-                        <span className="text-xs px-1.5 py-0.5 rounded-full" style={{ background: '#fee2e2', color: '#000000', fontWeight: 600 }}>
-                          Violation
-                        </span>
-                      )}
-                    </div>
-                    {!(hideDetailWhenPass && isPass) && (
-                      <p className="text-sm mt-0.5" style={{ color: '#475569' }}>{rule.detail}</p>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       {/* ── Submit button ────────────────────────────────────────────────── */}
-      {!isReadOnlyWeek && (
+      {!isReadOnlyWeek && (<>
+        {(() => {
+          const daysWorked = new Set(weekEntries.map(e => e.date)).size;
+          const daysOff = 7 - daysWorked;
+          const maxShift = weekEntries.length ? Math.max(...weekEntries.map(e => e.totalHours ?? 0)) : 0;
+          const sorted = [...weekEntries].filter(e => e.checkOutTime).sort((a, b) => a.checkInTime.localeCompare(b.checkInTime));
+          const minBreak = sorted.length > 1 ? sorted.slice(1).reduce((min, e, i) => {
+            const gap = calculateTotalHours(sorted[i].checkOutTime!, e.checkInTime);
+            return gap > 0 ? Math.min(min, gap) : min;
+          }, Infinity) : Infinity;
+
+          const has24hShift = maxShift > 24;
+          const rules: { label: string; detail: string; status: 'pass' | 'warn' | 'fail' }[] = [
+            { label: 'Max 80h/week avg', detail: `${average4WeekHours.toFixed(1)}h avg`, status: (average4WeekHours > 80 ? 'fail' : effectiveWeekHours > 80 ? 'warn' : 'pass') as 'pass' | 'warn' | 'fail' },
+            (() => {
+              if (daysOff < 1) return { label: '1 day off in 7', detail: '0 days off recorded', status: 'warn' as const };
+              return { label: '1 day off in 7', detail: `${daysOff.toFixed(1)} days off recorded`, status: 'pass' as const };
+            })(),
+            (() => {
+              if (maxShift > 24) return { label: 'Max 24h continuous duty', detail: `${maxShift.toFixed(1)}h longest shift`, status: 'fail' as const };
+              if (maxShift > 20) return { label: 'Max 24h continuous duty', detail: `${maxShift.toFixed(1)}h longest shift`, status: 'warn' as const };
+              return { label: 'Max 24h continuous duty', detail: maxShift > 0 ? `${maxShift.toFixed(1)}h longest shift` : 'No shifts added yet', status: 'pass' as const };
+            })(),
+            { label: '14h break after 24h call', detail: has24hShift ? `${maxShift.toFixed(1)}h shift logged` : 'No 24h calls', status: 'pass' as const },
+            (() => {
+              if (minBreak < Infinity && minBreak < 8) return { label: '8h break after work period', detail: `${minBreak.toFixed(1)}h shortest break`, status: 'fail' as const };
+              return { label: '8h break after work period', detail: minBreak < Infinity ? `${minBreak.toFixed(1)}h shortest break` : 'No consecutive shifts', status: 'pass' as const };
+            })(),
+          ];
+
+          const mon = new Date(detailWeekMonday);
+          const periodStart = new Date(mon); periodStart.setDate(mon.getDate() + detailPeriodStartDayIndex);
+          const periodEnd   = new Date(periodStart); periodEnd.setDate(periodStart.getDate() + detailPartialDayCount - 1);
+          const fmtShort = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+          const weekRangeLabel = `${fmtShort(periodStart)} – ${fmtShort(periodEnd)}`;
+
+          return (
+            <div className="mb-3 rounded-xl border border-slate-200 overflow-hidden bg-white">
+              <div className="flex items-baseline justify-between px-3 pt-2.5 pb-1.5">
+                <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: '#6b7280' }}>Compliance Check</p>
+                <p className="text-xs" style={{ color: '#9ca3af' }}>{weekRangeLabel}</p>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {rules.map((rule, i) => {
+                  const isFail = rule.status === 'fail';
+                  const isWarn = rule.status === 'warn';
+                  return (
+                    <div key={i} className="flex items-start gap-3 px-3 py-3"
+                      style={{ background: isFail ? '#fef2f2' : isWarn ? '#fffbeb' : 'transparent' }}>
+                      <div className="shrink-0 mt-0.5">
+                        {rule.status === 'pass' && <IconCheck size={16} />}
+                        {rule.status === 'warn' && <IconQuestion size={16} />}
+                        {rule.status === 'fail' && <IconAlert size={16} />}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm" style={{ color: '#111827' }}>{rule.label}</p>
+                        {(isFail || isWarn) && (
+                          <p className="text-sm mt-0.5" style={{ color: '#6b7280' }}>{rule.detail}</p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
+
         <div className="pb-4">
           <button onClick={handleSubmit}
             className="w-full py-4 px-6 rounded-xl font-semibold flex items-center justify-center gap-3 transition-all duration-200 text-white hover:shadow-xl hover:scale-[1.01] active:scale-[0.99]"
             style={{ background: '#1b3950', boxShadow: '0 4px 14px rgba(27,57,80,0.35)' }}>
-            <Send className="w-4 h-4" />
-            {isEditingSubmittedWeek ? 'Re-submit Timesheet' : 'Review & Submit'}
+            {isEditingSubmittedWeek ? 'Re-submit' : 'Review & Submit'}
           </button>
         </div>
-      )}
+      </>)}
 
       {/* ── Submit confirmation modal ──────────────────────────────────── */}
       {showNotesModal && createPortal(
         <div className={`absolute inset-0 z-[200] bg-slate-900/50 backdrop-blur-sm flex ${isMobileView ? 'items-end justify-center' : 'items-center justify-center p-6'}`}>
           <div className={`bg-white shadow-2xl w-full flex flex-col ${isMobileView ? 'rounded-t-2xl' : 'max-w-lg rounded-2xl max-h-[90vh]'}`} style={isMobileView ? { maxHeight: 'calc(100% - 64px)' } : {}}>
 
-            {/* ── Fixed header ─────────────────────────────────────────── */}
-            <div className="px-5 pt-5 pb-4 border-b border-slate-100 shrink-0">
-              <div className="flex items-center justify-between">
+            {/* ── Scrollable body (header scrolls too) ─────────────────── */}
+            <div className="flex-1 overflow-y-auto px-5 pt-5 pb-4 space-y-4">
+              {/* Header row */}
+              <div className="flex items-center justify-between mb-0">
                 <div>
                   <h3 className="font-semibold" style={{ color: '#000000' }}>Review & Submit</h3>
                   <p className="text-sm mt-0.5" style={{ color: '#000000' }}>{formatWeekRange(selectedWeekMonday, detailWeekOffset >= CURRENT_PERIOD_MON_OFFSET ? CURRENT_PERIOD_START : (PAST_SCENARIOS[detailWeekOffset]?.periodStartDayIndex ?? 0))}</p>
@@ -2256,28 +2746,23 @@ export function WeeklySubmit({
                   <X className="w-4 h-4" />
                 </button>
               </div>
+
               {/* Hours summary pill */}
-              <div className="flex items-center gap-3 mt-3">
-                <div className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 flex items-center justify-between">
-                  <div>
-                    <p className="text-xs uppercase tracking-wide" style={{ color: '#000000' }}>Total hours</p>
-                    <p className="font-semibold text-lg" style={{ color: '#000000' }}>{totalWeekHours.toFixed(1)} <span className="text-sm font-normal" style={{ color: '#000000' }}>hrs</span></p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-xs uppercase tracking-wide" style={{ color: '#000000' }}>Entries</p>
-                    <p className="font-semibold text-lg" style={{ color: '#000000' }}>{entriesLogged}<span className="text-sm font-normal" style={{ color: '#000000' }}> logged</span></p>
-                  </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 flex items-center justify-between">
+                <div>
+                  <p className="text-xs uppercase tracking-wide" style={{ color: '#000000' }}>Total hours</p>
+                  <p className="font-semibold text-lg" style={{ color: '#000000' }}>{totalWeekHours.toFixed(1)} <span className="text-sm font-normal" style={{ color: '#000000' }}>h</span></p>
+                </div>
+                <div className="text-right">
+                  <p className="text-xs uppercase tracking-wide" style={{ color: '#000000' }}>Entries</p>
+                  <p className="font-semibold text-lg" style={{ color: '#000000' }}>{entriesLogged}<span className="text-sm font-normal" style={{ color: '#000000' }}> added</span></p>
                 </div>
               </div>
-            </div>
-
-            {/* ── Scrollable body ──────────────────────────────────────── */}
-            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
 
               {/* ── Condensed per-day summary ────────────────────────── */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: '#000000' }}>This Week's Hours</p>
+                  <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: '#000000' }}>{formatWeekRange(selectedWeekMonday, detailWeekOffset >= CURRENT_PERIOD_MON_OFFSET ? CURRENT_PERIOD_START : (PAST_SCENARIOS[detailWeekOffset]?.periodStartDayIndex ?? 0))}</p>
                   <button
                     onClick={closeModal}
                     className="flex items-center gap-1 px-3 min-h-[44px] rounded-lg text-xs border border-slate-200 bg-white hover:bg-slate-50 transition-colors"
@@ -2287,10 +2772,33 @@ export function WeeklySubmit({
                   </button>
                 </div>
                 <div className="rounded-xl border border-slate-200 overflow-hidden divide-y divide-slate-100">
-                  {weekDays.flatMap(day => {
+                  {weekDays.flatMap((day, dayIdx) => {
                     const dayLabel = `${day.date.toLocaleDateString('en-US', { weekday: 'short' })} ${day.date.getDate()}`;
+                    const prevDay = dayIdx > 0 ? weekDays[dayIdx - 1] : null;
+                    const continuationEntries = prevDay
+                      ? prevDay.entries.filter(e => isOvernight(e))
+                      : [];
+                    const continuationRows = continuationEntries.map(entry => (
+                      <div key={`cont-modal-${entry.id}`} className="px-3 py-2.5 flex items-center gap-2 bg-white">
+                        <div className="shrink-0 w-12">
+                          <p className="text-sm font-medium" style={{ color: '#000000' }}>{dayLabel}</p>
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-sm font-medium truncate" style={{ color: '#000000' }}>{entry.assignment || entry.rotation}</p>
+                            {entry.checkInTime && entry.checkOutTime && (
+                              <p className="text-sm font-semibold shrink-0" style={{ color: '#000000' }}>
+                                {parseFloat(crossMidnightSplit(entry.checkInTime, entry.checkOutTime).part2.toFixed(1))}<span className="text-xs font-normal">h</span>
+                              </p>
+                            )}
+                          </div>
+                          <p className="text-sm font-mono mt-0.5" style={{ color: '#374151' }}>12:00 AM – {fmt12(entry.checkOutTime!)}</p>
+                        </div>
+                      </div>
+                    ));
+
                     if (day.entries.length === 0) {
-                      return [(
+                      return [...continuationRows, (
                         <div key={day.dateString} className="px-3 py-2.5 flex items-center gap-2 bg-slate-50">
                           <div className="shrink-0 w-12">
                             <p className="text-sm font-medium" style={{ color: '#000000' }}>{dayLabel}</p>
@@ -2300,7 +2808,7 @@ export function WeeklySubmit({
                         </div>
                       )];
                     }
-                    return day.entries.map((entry, idx) => (
+                    return [...continuationRows, ...day.entries.map((entry, idx) => (
                       <div key={entry.id} className="px-3 py-2.5 flex items-center gap-2 bg-white">
                         {/* Day label — only on first entry of the day */}
                         <div className="shrink-0 w-12">
@@ -2312,46 +2820,56 @@ export function WeeklySubmit({
                             </div>
                           )}
                         </div>
-                        {/* Assignment + time */}
+                        {/* Assignment + time + site */}
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium truncate" style={{ color: '#000000' }}>
-                            {entry.assignment || entry.rotation}
-                          </p>
-                          <p className="text-sm font-mono mt-0.5" style={{ color: '#000000' }}>
-                            {fmt12(entry.checkInTime)}{entry.checkOutTime ? ` – ${fmt12(entry.checkOutTime)}` : ' – ?'}
-                          </p>
-                        </div>
-                        {/* Per-entry hours + type */}
-                        <div className="shrink-0 flex flex-col items-end gap-1">
-                          <p className="text-sm font-semibold" style={{ color: '#000000' }}>
-                            {(entry.totalHours ?? 0).toFixed(1)}<span className="text-xs font-normal" style={{ color: '#000000' }}>h</span>
-                          </p>
-                          <span className="text-xs px-1.5 py-0.5 rounded-md" style={{ background: '#f1f5f9', color: '#000000' }}>
-                            {entry.shiftType || 'Standard'}
-                          </span>
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-sm font-medium truncate" style={{ color: '#000000' }}>
+                              {entry.assignment || entry.rotation}
+                            </p>
+                            <p className="text-sm font-semibold shrink-0" style={{ color: '#000000' }}>
+                              {parseFloat((isOvernight(entry) && entry.checkInTime && entry.checkOutTime
+                                ? crossMidnightSplit(entry.checkInTime, entry.checkOutTime).part1
+                                : entry.totalHours ?? 0).toFixed(1))}<span className="text-xs font-normal">h</span>
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                            <p className="text-sm font-mono" style={{ color: '#374151' }}>
+                              {fmt12(entry.checkInTime)}{isOvernight(entry) ? ' – 12:00 AM' : entry.checkOutTime ? ` – ${fmt12(entry.checkOutTime)}` : ' – ?'}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                            {entry.location && (
+                              <span className="text-xs px-1.5 py-0.5 rounded-md" style={{ background: '#f1f5f9', color: '#475569' }}>
+                                {entry.location}
+                              </span>
+                            )}
+                            <span className="text-xs px-1.5 py-0.5 rounded-md" style={{ background: '#f1f5f9', color: '#475569' }}>
+                              {entry.shiftType || 'Standard'}
+                            </span>
+                          </div>
                         </div>
                       </div>
-                    ));
+                    ))];
                   })}
                 </div>
               </div>
 
               {/* ── Overnight note ──────────────────────────────────── */}
-              {weekEntries.some(e => e.checkInTime && e.checkOutTime && isCrossMidnight(e.checkInTime, e.checkOutTime)) && (
+              {weekEntries.some(e => isOvernight(e)) && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                   <div className="flex items-center gap-2 mb-1.5">
                     <Sunrise className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     <p className="text-sm font-semibold" style={{ color: '#000000' }}>Includes overnight shifts</p>
                   </div>
                   <p className="text-sm" style={{ color: '#000000' }}>
-                    {weekEntries.filter(e => e.checkInTime && e.checkOutTime && isCrossMidnight(e.checkInTime, e.checkOutTime)).length} shift(s) span midnight and are split across two days.
+                    {weekEntries.filter(e => isOvernight(e)).length} shift(s) span midnight and are split across two days.
                   </p>
                 </div>
               )}
 
               {/* ── ACGME compliance summary ─────────────────────────── */}
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider mb-2" style={{ color: '#000000' }}>ACGME Compliance</p>
+
                 <div className="rounded-xl border border-slate-200 overflow-hidden divide-y divide-slate-100">
                   {compRules.map((rule, i) => {
                     const isFail = rule.status === 'fail';
@@ -2359,14 +2877,13 @@ export function WeeklySubmit({
                     const isPass = rule.status === 'pass';
                     return (
                       <div key={i} className={`flex items-center gap-3 px-3 py-2.5 ${isFail ? 'bg-red-50' : isWarn ? 'bg-amber-50' : 'bg-white'}`}>
-                        <div className="w-4 h-4 rounded-full flex items-center justify-center shrink-0"
-                          style={{ background: isFail ? '#dc2626' : isWarn ? '#b45309' : '#15803d' }}>
-                          {isPass
-                            ? <span style={{ color: 'white', fontSize: '8px', fontWeight: 700 }}>✓</span>
-                            : <span style={{ color: 'white', fontSize: '9px', fontWeight: 700 }}>!</span>}
+                        <div className="shrink-0">
+                          {isPass && <IconCheck size={16} />}
+                          {isWarn && <IconQuestion size={16} />}
+                          {isFail && <IconAlert size={16} />}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm" style={{ color: '#000000', fontWeight: isFail || isWarn ? 600 : 400 }}>{rule.label}</p>
+                          <p className="text-sm" style={{ color: '#000000' }}>{rule.label}</p>
                           {!isPass && <p className="text-sm mt-0.5" style={{ color: '#000000' }}>{rule.detail}</p>}
                         </div>
                       </div>
@@ -2375,56 +2892,107 @@ export function WeeklySubmit({
                 </div>
               </div>
 
-              {/* ── Hours notices + required reason (amber, only if violation) ── */}
+              {/* ── Per-violation response fields ── */}
               {violations.length > 0 ? (
-                <div className="rounded-xl border border-amber-200 overflow-hidden">
-                  {/* Friendly header */}
-                  <div className="flex items-start gap-2.5 px-4 py-3 bg-amber-50 border-b border-amber-100">
-                    <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                    <div>
-                      <p className="text-sm font-semibold" style={{ color: '#000000' }}>Response required</p>
-                      <p className="text-sm mt-0.5" style={{ color: '#000000' }}>
-                        Hours logged this week exceed the per-week average the program allows. This is not a confirmed violation, but if a similar pattern continues through the review period it may become one.
-                      </p>
-                    </div>
-                  </div>
-                  {/* Reason + explanation */}
-                  <div className="px-4 py-3 bg-white space-y-2.5">
-                    <div>
-                      <label className="block text-sm font-medium mb-1.5" style={{ color: '#000000' }}>
-                        Reason <span style={{ color: '#000000' }}>*</span>
-                      </label>
-                      <div className="relative">
-                        <select
-                          value={violationReason}
-                          onChange={e => setViolationReason(e.target.value)}
-                          className="w-full appearance-none px-3 py-2.5 pr-8 border rounded-xl text-sm bg-white focus:outline-none focus:ring-1 focus:ring-slate-300/50 border-slate-200"
-                          style={{
-                            color: violationReason ? '#000000' : '#475569',
-                          }}
-                        >
-                          <option value="" disabled>(Select a reason)</option>
-                          {VIOLATION_REASONS.map(r => (
-                            <option key={r} value={r}>{r}</option>
-                          ))}
-                        </select>
-                        <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <div className="space-y-3">
+                  {/* Section label */}
+                  <p className="text-sm font-semibold" style={{ color: '#000000' }}>Response required</p>
+
+                  {/* Apply to all toggle — shown once when there are multiple violations */}
+                  {violations.length > 1 && (
+                    <div
+                      className="flex items-center justify-between rounded-lg px-3 cursor-pointer select-none"
+                      style={{ minHeight: 48, background: applyAllActive ? '#f0f7ff' : '#f8fafc' }}
+                      onClick={() => {
+                        const next = !applyAllActive;
+                        setApplyAllActive(next);
+                        if (next) {
+                          const first = violations.map((_, j) => violationResponses[j]).find(r => r?.reason || r?.comment?.trim());
+                          if (first) {
+                            setViolationResponses(prev => {
+                              const updated = { ...prev };
+                              violations.forEach((_, j) => { updated[j] = { ...first }; });
+                              return updated;
+                            });
+                          }
+                        }
+                      }}
+                    >
+                      <span className="text-sm" style={{ color: applyAllActive ? '#275a90' : '#374151' }}>
+                        Apply to all {violations.length} violations
+                      </span>
+                      <div className="relative rounded-full shrink-0 transition-colors" style={{ width: 36, height: 20, background: applyAllActive ? '#275a90' : '#dfe2e2' }}>
+                        <div className="absolute top-0.5 rounded-full transition-all" style={{ width: 16, height: 16, background: applyAllActive ? '#ffffff' : '#869597', left: applyAllActive ? 18 : 2 }} />
                       </div>
                     </div>
-                    <div>
-                      <label className="block text-sm font-medium mb-1.5" style={{ color: '#000000' }}>
-                        Brief explanation <span style={{ color: '#000000' }}>*</span>
-                      </label>
-                      <textarea
-                        value={violationComment}
-                        onChange={e => setViolationComment(e.target.value)}
-                        placeholder="e.g. Continuity of care for a complex patient..."
-                        rows={3}
-                        className="w-full p-3 border border-slate-200 rounded-xl text-sm bg-slate-50/60 focus:outline-none focus:ring-1 focus:ring-slate-300/50 resize-none placeholder:text-slate-500"
-                        style={{ color: '#000000' }}
-                      />
-                    </div>
-                  </div>
+                  )}
+
+                  {violations.map((v, i) => {
+                    const resp = violationResponses[i] ?? { reason: '', comment: '' };
+                    const setField = (field: 'reason' | 'comment', value: string) => {
+                      if (applyAllActive) {
+                        setViolationResponses(prev => {
+                          const updated = { ...prev };
+                          violations.forEach((_, j) => { updated[j] = { ...(prev[j] ?? { reason: '', comment: '' }), [field]: value }; });
+                          return updated;
+                        });
+                      } else {
+                        setViolationResponses(prev => ({ ...prev, [i]: { ...(prev[i] ?? { reason: '', comment: '' }), [field]: value } }));
+                      }
+                    };
+                    const borderColor = v.severity === 'high' ? '#fecaca' : '#fde68a';
+                    const headerBg    = v.severity === 'high' ? '#fef2f2'  : '#fffbeb';
+                    const iconEl      = v.severity === 'high'
+                      ? <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: '#dc2626' }} />
+                      : <HelpCircle  className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: '#d97706' }} />;
+                    return (
+                      <div key={i} className="rounded-xl overflow-hidden" style={{ border: `1px solid ${borderColor}` }}>
+                        {/* Violation header */}
+                        <div className="flex items-start gap-2.5 px-4 py-3" style={{ background: headerBg }}>
+                          {iconEl}
+                          <p className="text-sm flex-1" style={{ color: '#111827' }}>{v.message}</p>
+                          <span className="text-xs font-medium shrink-0 mt-0.5" style={{ color: '#6b7280' }}>
+                            {i + 1}/{violations.length}
+                          </span>
+                        </div>
+                        {/* Response fields */}
+                        <div className="px-4 py-3 bg-white space-y-2.5">
+                          <div>
+                            <label className="block text-sm font-medium mb-1.5" style={{ color: '#000000' }}>
+                              Reason <span style={{ color: '#dc2626' }}>*</span>
+                            </label>
+                            <div className="relative">
+                              <select
+                                value={resp.reason}
+                                onChange={e => setField('reason', e.target.value)}
+                                className="w-full appearance-none px-3 py-2.5 pr-8 border rounded-xl text-sm bg-white focus:outline-none focus:ring-1 focus:ring-slate-300/50 border-slate-200"
+                                style={{ color: resp.reason ? '#000000' : '#475569' }}
+                              >
+                                <option value="" disabled>(Select a reason)</option>
+                                {VIOLATION_REASONS.map(r => (
+                                  <option key={r} value={r}>{r}</option>
+                                ))}
+                              </select>
+                              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-sm font-medium mb-1.5" style={{ color: '#000000' }}>
+                              Brief explanation <span style={{ color: '#dc2626' }}>*</span>
+                            </label>
+                            <textarea
+                              value={resp.comment}
+                              onChange={e => setField('comment', e.target.value)}
+                              placeholder=""
+                              rows={2}
+                              className="w-full p-3 border border-slate-200 rounded-xl text-sm bg-slate-50/60 focus:outline-none focus:ring-1 focus:ring-slate-300/50 resize-none placeholder:text-slate-500"
+                              style={{ color: '#000000' }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : null}
 
@@ -2435,7 +3003,7 @@ export function WeeklySubmit({
                   className="flex items-center gap-2 w-full px-4 py-3 text-left hover:bg-slate-50 transition-colors"
                 >
                   <MessageSquare className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  <span className="text-sm flex-1" style={{ color: '#000000' }}>Note to program coordinator</span>
+                  <span className="text-sm flex-1" style={{ color: '#000000' }}>Note to program</span>
                   <span className="text-xs px-1.5 py-0.5 rounded bg-slate-200" style={{ color: '#000000' }}>optional</span>
                   <ChevronDown className={`w-3.5 h-3.5 text-slate-400 ml-1 transition-transform duration-200 ${showNoteInput ? 'rotate-180' : ''}`} />
                 </button>
@@ -2444,7 +3012,7 @@ export function WeeklySubmit({
                     <textarea
                       value={programCoordinatorNotes}
                       onChange={e => setProgramCoordinatorNotes(e.target.value)}
-                      placeholder="E.g. emergency coverage, attending request..."
+                      placeholder=""
                       rows={3}
                       className="w-full mt-3 p-3 border border-slate-200 rounded-xl text-sm bg-slate-50 focus:outline-none focus:ring-1 focus:ring-[#00548B]/30 resize-none placeholder:text-slate-500"
                       style={{ color: '#000000' }}
@@ -2453,21 +3021,15 @@ export function WeeklySubmit({
                   </div>
                 )}
               </div>
-            </div>
 
-            {/* ── Fixed footer — attestation + actions ─────────────────── */}
-            <div className="px-5 pt-3 pb-5 border-t border-slate-100 shrink-0 space-y-3">
-              {/* Attestation */}
-              <label className="flex items-start gap-3 cursor-pointer">
-                <div className="mt-0.5 shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={attestationChecked}
-                    onChange={e => setAttestationChecked(e.target.checked)}
-                    className="sr-only"
-                  />
+              {/* ── Attestation (inside scroll — user must reach bottom) ── */}
+              <div className="pt-2 border-t border-slate-100 pb-2">
+                <div
+                  className="flex items-start gap-3 cursor-pointer select-none"
+                  onClick={() => setAttestationChecked(v => !v)}
+                >
                   <div
-                    className="w-4.5 h-4.5 rounded border-2 flex items-center justify-center transition-all"
+                    className="mt-0.5 rounded border-2 flex items-center justify-center shrink-0 transition-all"
                     style={{
                       width: 18, height: 18,
                       borderColor: attestationChecked ? '#1b3950' : '#cbd5e1',
@@ -2476,33 +3038,38 @@ export function WeeklySubmit({
                   >
                     {attestationChecked && <Check className="w-2.5 h-2.5 text-white" />}
                   </div>
+                  <p className="text-sm leading-relaxed" style={{ color: '#000000' }}>
+                    I attest that the entries above accurately reflect the hours I worked for these days.
+                  </p>
                 </div>
-                <p className="text-sm leading-relaxed" style={{ color: '#000000' }}>
-                  I confirm that the entries above accurately reflect the hours I worked during this period to the best of my knowledge.
-                </p>
-              </label>
-              {/* Buttons */}
+              </div>
+            </div>
+
+            {/* ── Fixed footer — buttons ────────────────────────────────── */}
+            <div className="px-5 pt-3 pb-5 border-t border-slate-100 shrink-0">
               <div className="flex gap-3">
                 <button onClick={closeModal}
                   className="flex-1 py-3 bg-slate-100 rounded-xl text-sm hover:bg-slate-200 transition-colors" style={{ color: '#000000' }}>
-                  Dismiss
+                  Cancel
                 </button>
                 <button
                   onClick={handleConfirmSubmit}
-                  disabled={!attestationChecked || (violations.length > 0 && (!violationReason || !violationComment.trim()))}
+                  disabled={!attestationChecked || (violations.length > 0 && !violations.every((_, i) => violationResponses[i]?.reason && violationResponses[i]?.comment?.trim()))}
                   className="flex-1 py-3 text-white rounded-xl text-sm transition-all flex items-center justify-center gap-2"
                   style={{
-                    background: (!attestationChecked || (violations.length > 0 && (!violationReason || !violationComment.trim()))) ? '#6b7280' : '#1b3950',
-                    cursor: (!attestationChecked || (violations.length > 0 && (!violationReason || !violationComment.trim()))) ? 'not-allowed' : 'pointer',
+                    background: (!attestationChecked || (violations.length > 0 && !violations.every((_, i) => violationResponses[i]?.reason && violationResponses[i]?.comment?.trim()))) ? '#6b7280' : '#1b3950',
+                    cursor: (!attestationChecked || (violations.length > 0 && !violations.every((_, i) => violationResponses[i]?.reason && violationResponses[i]?.comment?.trim()))) ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  <Send className="w-4 h-4" /> Review & Submit
+                  <Send className="w-4 h-4" /> Submit
                 </button>
               </div>
             </div>
           </div>
         </div>,
         document.getElementById('mobile-frame-container') ?? document.body
+      )}
+      </div>
       )}
     </div>
   );

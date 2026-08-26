@@ -2,15 +2,48 @@
   <!DOCTYPE html>
   <html lang="en">
     <head>
+      <script>
+(function (m, a, z, e) {
+  var s, t, u, v;
+  try {
+    t = m.sessionStorage.getItem('maze-us');
+  } catch (err) {}
+
+  if (!t) {
+    t = new Date().getTime();
+    try {
+      m.sessionStorage.setItem('maze-us', t);
+    } catch (err) {}
+  }
+
+  u = document.currentScript || (function () {
+    var w = document.getElementsByTagName('script');
+    return w[w.length - 1];
+  })();
+  v = u && u.nonce;
+
+  s = a.createElement('script');
+  s.src = z + '?apiKey=' + e;
+  s.async = true;
+  if (v) s.setAttribute('nonce', v);
+  a.getElementsByTagName('head')[0].appendChild(s);
+  m.mazeUniversalSnippetApiKey = e;
+})(window, document, 'https://snippet.maze.co/maze-universal-loader.js', '8162ff6b-0741-4f1c-8ffa-91c51b87387c');
+</script>
       <meta charset="UTF-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0" />
       <title>Resident Work Hours Submission - Submit Timesheets tab</title>
+      <meta name="description" content="This application streamlines medical rotation management by displaying current rotation details, total hours logged, and entry counts, enhancing user efficiency." />
+      <meta name="robots" content="noindex, nofollow" />
       <style>html, body { height: 100%; margin: 0; } #root { height: 100%; }</style>
+      
     </head>
 
     <body>
+      
       <div id="root"></div>
       <script type="module" src="/src/main.tsx"></script>
+      
     </body>
   </html>
   

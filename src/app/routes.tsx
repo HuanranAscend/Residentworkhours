@@ -4,6 +4,7 @@ import WorkHoursPage from './pages/WorkHoursPage';
 import TaskPage from './pages/TaskPage';
 import ProceduresPage from './pages/ProceduresPage';
 import MorePage from './pages/MorePage';
+import PeriodsPage from './pages/PeriodsPage';
 import { AppProvider } from './contexts/AppContext';
 
 // Wrapper component to provide context to all routes
@@ -49,6 +50,14 @@ export const router = createBrowserRouter([
     element: (
       <RootWrapper>
         <MorePage />
+      </RootWrapper>
+    ),
+  },
+  {
+    path: '/periods',
+    element: (
+      <RootWrapper>
+        <PeriodsPage />
       </RootWrapper>
     ),
   },

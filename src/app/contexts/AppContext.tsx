@@ -15,6 +15,8 @@ export type WorkEntry = {
   isDayOff?: boolean; // Mark entry as a day off (24-hour period with no work)
   absenceType?: string; // e.g. 'Vacation', 'Sick Leave', 'Educational Leave'
   submissionNote?: string; // Optional note for justifying violations
+  violationNotes?: { message: string; reason: string; comment: string }[];
+  checkOutNextDay?: boolean; // End time is on the next calendar day (manual +1 or auto-overnight)
 };
 
 interface AppContextType {
@@ -23,7 +25,7 @@ interface AppContextType {
   addWorkEntry: (entry: WorkEntry) => void;
   updateWorkEntry: (id: string, updates: Partial<WorkEntry>) => void;
   deleteWorkEntry: (id: string) => void;
-  submitWeek: (weekOf: string, note?: string) => void;
+  submitWeek: (weekOf: string, note?: string, violationNotes?: { message: string; reason: string; comment: string }[]) => void;
   setCurrentRotation: (rotation: string) => void;
 }
 
@@ -114,7 +116,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ];
   });
 
-  const [currentRotation, setCurrentRotation] = useState<string>('Internal Medicine');
+  const [currentRotation, setCurrentRotation] = useState<string>('NICU / Internal Medicine');
 
   const addWorkEntry = (entry: WorkEntry) => {
     setWorkEntries([entry, ...workEntries]);
@@ -130,9 +132,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setWorkEntries(prev => prev.filter(entry => entry.id !== id));
   };
 
-  const submitWeek = (weekOf: string, note?: string) => {
-    setWorkEntries(workEntries.map(entry => 
-      entry.weekOf === weekOf ? { ...entry, submitted: true, submissionNote: note } : entry
+  const submitWeek = (weekOf: string, note?: string, violationNotes?: { message: string; reason: string; comment: string }[]) => {
+    setWorkEntries(workEntries.map(entry =>
+      entry.weekOf === weekOf ? { ...entry, submitted: true, submissionNote: note, violationNotes } : entry
     ));
   };
 

@@ -136,10 +136,10 @@ export function Dashboard({
 
     onUpdateEntry(activeEntry.id, { checkOutTime: timeString, totalHours });
 
-    const dateOptions: Intl.DateTimeFormatOptions = { month: 'long', day: 'numeric' };
-    const formattedDate = new Date(activeEntry.date).toLocaleDateString('en-US', dateOptions);
+    const dateOptions: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long' };
+    const formattedDate = new Date(activeEntry.date).toLocaleDateString('en-GB', dateOptions);
     toast.success(`Time entry added to ${formattedDate}`, {
-      description: `${totalHours.toFixed(1)} hours logged`,
+      description: `${totalHours.toFixed(1)} hours added`,
     });
   };
 
@@ -166,8 +166,8 @@ export function Dashboard({
 
     onAddEntry(newEntry);
     
-    const dateOptions: Intl.DateTimeFormatOptions = { month: 'long', day: 'numeric' };
-    const displayDate = selectedDate.toLocaleDateString('en-US', dateOptions);
+    const dateOptions: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long' };
+    const displayDate = selectedDate.toLocaleDateString('en-GB', dateOptions);
     
     if (addFormIsDayOff) {
       toast.success(`No Shift Scheduled for ${displayDate}`);
@@ -266,7 +266,7 @@ export function Dashboard({
             <div className="flex-1 md:flex-initial">
               <p className="text-slate-900 mb-0.5 md:mb-1">This Week</p>
               <p className="text-slate-900 text-2xl md:text-3xl mb-0.5 md:mb-1">{currentWeekHours.toFixed(1)}</p>
-              <p className="text-slate-500 text-sm">hours logged</p>
+              <p className="text-slate-500 text-sm">hours added</p>
             </div>
           </div>
 
@@ -277,7 +277,7 @@ export function Dashboard({
             <div className="flex-1 md:flex-initial">
               <p className="text-slate-900 mb-0.5 md:mb-1">This Month</p>
               <p className="text-slate-900 text-2xl md:text-3xl mb-0.5 md:mb-1">{currentMonthHours.toFixed(1)}</p>
-              <p className="text-slate-500 text-sm">hours logged</p>
+              <p className="text-slate-500 text-sm">hours added</p>
             </div>
           </div>
 
@@ -288,7 +288,7 @@ export function Dashboard({
             <div className="flex-1 md:flex-initial">
               <p className="text-slate-900 mb-0.5 md:mb-1">Current Rotation</p>
               <p className="text-slate-900 text-2xl md:text-3xl mb-0.5 md:mb-1">{currentRotationHours.toFixed(1)}</p>
-              <p className="text-slate-500 text-sm">hours logged</p>
+              <p className="text-slate-500 text-sm">hours added</p>
             </div>
           </div>
         </div>
@@ -357,7 +357,7 @@ export function Dashboard({
                       </div>
                     </div>
                     <div className="text-right">
-                      <p className="text-blue-600">{entry.totalHours?.toFixed(1) || '–'} hrs</p>
+                      <p className="text-blue-600">{entry.totalHours?.toFixed(1) || '–'}h</p>
                       {!entry.checkOutTime && (
                         <span className="inline-block mt-1.5 px-3 py-1 bg-emerald-100 text-emerald-700 text-xs rounded-full">
                           Active

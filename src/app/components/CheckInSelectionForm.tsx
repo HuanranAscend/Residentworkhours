@@ -65,8 +65,8 @@ export function getSitesForAssignment(id: string)           { return getAssignme
 export function getWorkHoursTypesForAssignment(_id: string) { return ALL_WORK_HOURS_TYPES; }
 
 function assignmentSublabel(a: AssignmentConfig): string | undefined {
-  if (a.type === 'shift_call') return `Shift / call${a.timeRange ? ` · ${a.timeRange}` : ''}`;
-  if (a.type === 'clinic')     return `Clinic${a.timeRange ? ` · ${a.timeRange}` : ''}`;
+  if (a.type === 'shift_call') return 'Shift / call';
+  if (a.type === 'clinic')     return 'Clinic';
   if (a.type === 'service')    return a.sites.length === 1 ? `Service · ${a.sites[0]}` : `Service · ${a.sites.length} sites`;
   if (a.type === 'other')      return 'Moonlighting, release, etc.';
   return undefined;
@@ -654,13 +654,6 @@ export function CheckInSelectionForm({
           onSelect={handleHoursSelect}
           zIndex={30}
         />
-        {showHomeCallHint && (
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 8, padding: '8px 12px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8 }}>
-            <span style={{ fontSize: 12, color: '#111827', lineHeight: 1.5 }}>
-              Home call is uncommon for this assignment — confirm if correct.
-            </span>
-          </div>
-        )}
       </div>
 
     </div>

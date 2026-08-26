@@ -56,7 +56,7 @@ function calcHours(ci: string, co: string): number {
 }
 
 function formatDayHeader(d: Date): string {
-  return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  return d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 }
 
 const DEFAULT_ASSIGNMENT = SCHEDULE_ASSIGNMENTS[0].id;
@@ -118,7 +118,7 @@ function QuickAddForm({
       location:     site,
       shiftType:    workHoursType,
     });
-    toast.success('Entry added', { description: `${totalHours.toFixed(1)} hrs · ${getAssignmentLabel(assignment)}` });
+    toast.success('Entry added', { description: `${totalHours.toFixed(1)}h · ${getAssignmentLabel(assignment)}` });
   };
 
   const duration = (() => {
