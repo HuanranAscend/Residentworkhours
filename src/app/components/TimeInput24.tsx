@@ -83,7 +83,7 @@ export function TimeInput24({
     ? 'flex items-center gap-0.5 px-2 py-1 rounded bg-white/90 focus-within:ring-2 focus-within:ring-white/50'
     : 'flex items-center gap-0.5 px-3 py-2.5 rounded-lg bg-white border border-slate-200 focus-within:ring-2 focus-within:ring-[#00548B]/40 focus-within:border-[#00548B]/40 transition-shadow';
 
-  const inputBase = `bg-transparent border-none outline-none font-mono text-center
+  const inputBase = `bg-transparent border-none outline-none tabular-nums text-center
     [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none
     [&::-webkit-inner-spin-button]:appearance-none select-text`;
 

@@ -286,7 +286,7 @@ export function LiveStatusBar({
                       handleUpdateStartTime(newStartTime);
                     }
                   }}
-                  className="text-white font-mono text-sm font-semibold whitespace-nowrap hover:underline cursor-pointer"
+                  className="text-white tabular-nums text-sm font-semibold whitespace-nowrap hover:underline cursor-pointer"
                   title="Click to edit start time"
                 >
                   {elapsedTime}
@@ -518,7 +518,7 @@ export function LiveStatusBar({
                     onChange={setStartTime}
                     className="flex-1"
                   />
-                  <div className="text-slate-500 text-sm font-mono">
+                  <div className="text-slate-500 text-sm tabular-nums">
                     {startTime}
                   </div>
                 </div>

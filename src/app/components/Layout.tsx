@@ -192,7 +192,7 @@ export function Layout({ children, title = 'Time Tracker' }: LayoutProps) {
                 <div>
                   <h1
                     className="text-[#1b3950] text-lg"
-                    style={{ fontFamily: 'Roboto, sans-serif', fontWeight: 600 }}
+                    style={{ fontWeight: 600 }}
                   >
                     {currentPageTitle}
                   </h1>

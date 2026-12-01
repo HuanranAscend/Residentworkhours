@@ -1,111 +1,204 @@
-import { useRef, KeyboardEvent } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { Clock } from 'lucide-react';
 
 interface TimeInput12Props {
-  value: string;          // always "HH:MM" 24-hr internally
+  value: string;           // "HH:MM" 24-hr internally
   onChange: (value: string) => void;
   className?: string;
+  label?: string;
+  placeholder?: string;
+  timeInterval?: number;   // minutes between dropdown options, default 30
   autoFocus?: boolean;
   compact?: boolean;
 }
 
-function to12(h24: number): { hour: number; ampm: 'AM' | 'PM' } {
-  return { hour: h24 % 12 || 12, ampm: h24 < 12 ? 'AM' : 'PM' };
+function to12Display(val: string): string {
+  if (!val) return '';
+  const [hStr, mStr] = val.split(':');
+  const h24 = parseInt(hStr, 10);
+  const m = (mStr ?? '00').padStart(2, '0');
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 || 12;
+  return `${h12}:${m} ${ampm}`;
 }
 
-function to24(hour12: number, ampm: 'AM' | 'PM'): number {
-  if (ampm === 'AM') return hour12 === 12 ? 0 : hour12;
-  return hour12 === 12 ? 12 : hour12 + 12;
+// Accepts flexible typed input: "1", "130", "1:30", "1:30pm", "13:30", "1330"
+function parseTypedTime(raw: string): string | null {
+  const s = raw.trim().toUpperCase().replace(/\s+/g, '');
+  if (!s) return null;
+
+  // Detect AM/PM suffix
+  let ampm: 'AM' | 'PM' | null = null;
+  let digits = s;
+  if (s.endsWith('AM') || s.endsWith('A')) { ampm = 'AM'; digits = s.replace(/(AM?$)/, ''); }
+  else if (s.endsWith('PM') || s.endsWith('P')) { ampm = 'PM'; digits = s.replace(/(PM?$)/, ''); }
+
+  // Strip colon
+  const clean = digits.replace(':', '');
+  if (!/^\d{1,4}$/.test(clean)) return null;
+
+  let h: number, m: number;
+
+  if (clean.length <= 2) {
+    h = parseInt(clean, 10);
+    m = 0;
+  } else if (clean.length === 3) {
+    h = parseInt(clean[0], 10);
+    m = parseInt(clean.slice(1), 10);
+  } else {
+    h = parseInt(clean.slice(0, 2), 10);
+    m = parseInt(clean.slice(2), 10);
+  }
+
+  if (m < 0 || m > 59) return null;
+
+  if (ampm === 'PM') {
+    if (h < 1 || h > 12) return null;
+    h = h === 12 ? 12 : h + 12;
+  } else if (ampm === 'AM') {
+    if (h < 1 || h > 12) return null;
+    h = h === 12 ? 0 : h;
+  } else {
+    // No AM/PM — treat > 12 as 24-hr, ≤ 12 as AM
+    if (h > 23) return null;
+  }
+
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-export function TimeInput12({ value, onChange, className = '', autoFocus = false, compact = false }: TimeInput12Props) {
-  const parts = (value || '07:00').split(':');
-  const h24   = parseInt(parts[0] || '7', 10);
-  const mStr  = (parts[1] || '00').padStart(2, '0');
-  const { hour, ampm } = to12(h24);
+function generateOptions(intervalMin: number): string[] {
+  const options: string[] = [];
+  for (let t = 0; t < 24 * 60; t += intervalMin) {
+    const h = Math.floor(t / 60);
+    const m = t % 60;
+    options.push(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
+  }
+  return options;
+}
 
-  const hourRef   = useRef<HTMLInputElement>(null);
-  const minuteRef = useRef<HTMLInputElement>(null);
+export function TimeInput12({
+  value,
+  onChange,
+  className = '',
+  label,
+  placeholder = 'Select time',
+  timeInterval = 30,
+  autoFocus = false,
+}: TimeInput12Props) {
+  const [open, setOpen] = useState(false);
+  const [inputText, setInputText] = useState('');
+  const [isFocused, setIsFocused] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const options = generateOptions(timeInterval);
 
-  const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
+  const displayValue = value ? to12Display(value) : '';
 
-  const emit = (h12: number, m: string, ap: 'AM' | 'PM') => {
-    const h = to24(h12, ap);
-    onChange(`${String(h).padStart(2, '0')}:${m.padStart(2, '0')}`);
+  const handleFocus = () => {
+    setIsFocused(true);
+    setInputText(displayValue);
+    setOpen(true);
   };
 
-  const onHourChange = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 2);
-    if (digits === '') { emit(12, mStr, ampm); return; }
-    const n = clamp(parseInt(digits, 10), 1, 12);
-    emit(n, mStr, ampm);
-    if (digits.length >= 2) { minuteRef.current?.focus(); minuteRef.current?.select(); }
+  const handleBlur = () => {
+    setIsFocused(false);
+    setOpen(false);
+    const parsed = parseTypedTime(inputText);
+    if (parsed) onChange(parsed);
+    // else leave value unchanged (input will revert to displayValue on next render)
   };
 
-  const onHourKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'ArrowUp')   { e.preventDefault(); emit(hour % 12 + 1 || 12, mStr, ampm); }
-    if (e.key === 'ArrowDown') { e.preventDefault(); emit((hour - 2 + 12) % 12 + 1, mStr, ampm); }
-    if (e.key === ':' || e.key === 'Tab' || e.key === 'ArrowRight') {
-      e.preventDefault(); minuteRef.current?.focus(); minuteRef.current?.select();
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setInputText(e.target.value);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      const parsed = parseTypedTime(inputText);
+      if (parsed) { onChange(parsed); setOpen(false); inputRef.current?.blur(); }
+    }
+    if (e.key === 'Escape') {
+      setOpen(false);
+      inputRef.current?.blur();
     }
   };
 
-  const onMinuteChange = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 2);
-    if (digits === '') { emit(hour, '00', ampm); return; }
-    emit(hour, clamp(parseInt(digits, 10), 0, 59).toString(), ampm);
-  };
+  const select = useCallback((opt: string) => {
+    onChange(opt);
+    setInputText(to12Display(opt));
+    setOpen(false);
+    inputRef.current?.blur();
+  }, [onChange]);
 
-  const onMinuteKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'ArrowUp')   { e.preventDefault(); emit(hour, clamp(parseInt(mStr) + 1, 0, 59).toString(), ampm); }
-    if (e.key === 'ArrowDown') { e.preventDefault(); emit(hour, clamp(parseInt(mStr) - 1, 0, 59).toString(), ampm); }
-    if ((e.key === 'Backspace' || e.key === 'ArrowLeft') && (e.target as HTMLInputElement).selectionStart === 0) {
-      e.preventDefault(); hourRef.current?.focus(); hourRef.current?.select();
-    }
-  };
-
-  const toggleAmpm = () => emit(hour, mStr, ampm === 'AM' ? 'PM' : 'AM');
-
-  const inputBase = `bg-transparent border-none outline-none font-mono text-center text-sm w-8
-    [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none
-    [&::-webkit-inner-spin-button]:appearance-none select-text text-slate-900`;
+  // Scroll selected item into view when dropdown opens
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const selected = listRef.current.querySelector('[data-selected="true"]') as HTMLElement | null;
+    if (selected) selected.scrollIntoView({ block: 'center' });
+  }, [open]);
 
   return (
-    <div className={`flex items-center gap-0.5 ${compact ? 'px-2 py-2' : 'px-3 py-2.5'} rounded-lg bg-white border border-slate-200 focus-within:ring-2 focus-within:ring-[#00548B]/40 focus-within:border-[#00548B]/40 transition-shadow ${className}`}>
-      <input
-        ref={hourRef}
-        type="number"
-        min={1} max={12}
-        inputMode="numeric"
-        value={hour}
-        onChange={e => onHourChange(e.target.value)}
-        onKeyDown={onHourKey}
-        onFocus={e => e.target.select()}
-        className={inputBase}
-        autoFocus={autoFocus}
-        aria-label="Hours"
-      />
-      <span className="text-slate-600 text-sm">:</span>
-      <input
-        ref={minuteRef}
-        type="text"
-        inputMode="numeric"
-        maxLength={2}
-        value={mStr}
-        onChange={e => onMinuteChange(e.target.value)}
-        onKeyDown={onMinuteKey}
-        onFocus={e => e.target.select()}
-        className={inputBase}
-        aria-label="Minutes"
-      />
-      <button
-        type="button"
-        onClick={toggleAmpm}
-        className={`ml-1 flex items-center justify-center text-xs font-semibold rounded transition-colors ${compact ? 'w-8 h-8 min-w-0' : 'min-w-[44px] min-h-[44px]'}`}
-        style={{ background: '#f1f5f9', color: '#1b3950' }}
-        aria-label="Toggle AM/PM"
+    <div className={`relative ${className}`}>
+      {label && (
+        <p className="text-sm mb-1.5" style={{ color: '#6b7280', fontWeight: 500 }}>{label}</p>
+      )}
+
+      {/* Trigger / editable field */}
+      <div
+        className={`flex items-center px-3 py-2.5 rounded-lg bg-white border transition-all ${
+          open || isFocused
+            ? 'border-[#00548B] ring-2 ring-[#00548B]/30'
+            : 'border-slate-200 hover:border-slate-300'
+        }`}
       >
-        {ampm}
-      </button>
+        <input
+          ref={inputRef}
+          type="text"
+          inputMode="numeric"
+          value={isFocused ? inputText : displayValue}
+          placeholder={placeholder}
+          autoFocus={autoFocus}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
+          onChange={handleChange}
+          onKeyDown={handleKeyDown}
+          className="flex-1 min-w-0 bg-transparent border-none outline-none text-sm text-slate-900 placeholder-slate-400 tabular-nums"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          autoComplete="off"
+        />
+        <Clock className="w-4 h-4 shrink-0 text-slate-400 ml-2 pointer-events-none" />
+      </div>
+
+      {/* Dropdown list */}
+      {open && (
+        <ul
+          ref={listRef}
+          role="listbox"
+          className="absolute left-0 right-0 z-50 mt-1 bg-white rounded-xl shadow-lg border border-slate-100 overflow-y-auto"
+          style={{ maxHeight: 220 }}
+        >
+          {options.map(opt => {
+            const isSelected = opt === value;
+            return (
+              <li
+                key={opt}
+                role="option"
+                aria-selected={isSelected}
+                data-selected={isSelected}
+                onMouseDown={e => { e.preventDefault(); select(opt); }}
+                className={`px-4 py-3 text-sm cursor-pointer transition-colors ${
+                  isSelected
+                    ? 'bg-[#e8f2fa] text-[#00548B] font-medium'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {to12Display(opt)}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

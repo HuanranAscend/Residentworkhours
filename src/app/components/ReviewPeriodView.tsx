@@ -89,7 +89,7 @@ function RuleRow({ rule, onDateClick }: { rule: PeriodRule; onDateClick?: (iso: 
   );
 
   return (
-    <div style={{ background: isFail ? '#fef2f2' : isWarn ? '#fffbeb' : 'transparent' }}>
+    <div>
       {/* Main row */}
       <div className="flex items-center gap-3 px-3 py-2.5">
         <div className="shrink-0">

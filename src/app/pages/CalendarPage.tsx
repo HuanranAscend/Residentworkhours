@@ -146,12 +146,12 @@ function QuickAddForm({
         <div>
           <label className="block text-xs text-slate-700 mb-1">Start</label>
           <TimeInput24 value={startTime} onChange={setStartTime}
-            className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1b3950]/30 bg-white font-mono" />
+            className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1b3950]/30 bg-white tabular-nums" />
         </div>
         <div>
           <label className="block text-xs text-slate-700 mb-1">End</label>
           <TimeInput24 value={endTime} onChange={setEndTime}
-            className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1b3950]/30 bg-white font-mono" />
+            className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1b3950]/30 bg-white tabular-nums" />
         </div>
       </div>
 
@@ -256,7 +256,7 @@ export default function CalendarPage() {
                   className="flex items-center justify-between px-4 py-2 border-b border-t"
                   style={{ background: '#dce0e6', borderColor: '#cdd1d8' }}
                 >
-                  <span className="text-sm" style={{ color: '#2c3e50', fontFamily: 'Roboto, sans-serif', fontWeight: 600 }}>
+                  <span className="text-sm" style={{ color: '#2c3e50', fontFamily: 'Inter, sans-serif', fontWeight: 600 }}>
                     {formatDayHeader(day)}
                   </span>
                   {!isAdding && (
@@ -289,7 +289,7 @@ export default function CalendarPage() {
                     className="px-4 py-3.5 border-b"
                     style={{ background: '#f5f6f8', borderColor: '#dde1e7' }}
                   >
-                    <span className="text-sm" style={{ color: '#8a96a3', fontFamily: 'Roboto, sans-serif' }}>
+                    <span className="text-sm" style={{ color: '#8a96a3', fontFamily: 'Inter, sans-serif' }}>
                       (No activities)
                     </span>
                   </div>
@@ -312,14 +312,14 @@ export default function CalendarPage() {
                       >
                         <EntryIcon entry={entry} />
                         <div className="flex-1 min-w-0">
-                          <p className="text-xs mb-0.5" style={{ color: '#7a8694', fontFamily: 'Roboto, sans-serif' }}>
+                          <p className="text-xs mb-0.5" style={{ color: '#7a8694', fontFamily: 'Inter, sans-serif' }}>
                             {timeLabel}
                           </p>
-                          <p className="text-sm truncate" style={{ color: '#1e2d3d', fontFamily: 'Roboto, sans-serif', fontWeight: 600 }}>
+                          <p className="text-sm truncate" style={{ color: '#1e2d3d', fontFamily: 'Inter, sans-serif', fontWeight: 600 }}>
                             {title}
                           </p>
                           {subtitle && (
-                            <p className="text-xs truncate mt-0.5" style={{ color: '#8a96a3', fontFamily: 'Roboto, sans-serif' }}>
+                            <p className="text-xs truncate mt-0.5" style={{ color: '#8a96a3', fontFamily: 'Inter, sans-serif' }}>
                               {subtitle}
                             </p>
                           )}

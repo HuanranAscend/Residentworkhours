@@ -95,12 +95,12 @@ export function PhoneNotificationBanner({ hoursLogged, daysLogged, triggerKey = 
               </div>
 
               {/* App name */}
-              <span style={{ fontSize: 12, fontWeight: 600, color: '#3c3c3e', flex: 1, fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif', letterSpacing: '-0.1px' }}>
+              <span style={{ fontSize: 12, fontWeight: 600, color: '#3c3c3e', flex: 1, fontFamily: 'Inter, sans-serif', letterSpacing: '-0.1px' }}>
                 MEDHUB
               </span>
 
               {/* Timestamp */}
-              <span style={{ fontSize: 12, color: '#636366', fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif' }}>
+              <span style={{ fontSize: 12, color: '#636366', fontFamily: 'Inter, sans-serif' }}>
                 now
               </span>
 
@@ -109,11 +109,11 @@ export function PhoneNotificationBanner({ hoursLogged, daysLogged, triggerKey = 
             {/* ── Notification body ─────────────────────────────── */}
             <div className="px-3 pb-3">
               {/* Title */}
-              <p style={{ fontSize: 13, fontWeight: 600, color: '#1c1c1e', lineHeight: 1.35, fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif' }}>
+              <p style={{ fontSize: 13, fontWeight: 600, color: '#1c1c1e', lineHeight: 1.35, fontFamily: 'Inter, sans-serif' }}>
                 Time to submit your hours
               </p>
               {/* Body */}
-              <p style={{ fontSize: 12, color: '#3c3c3e', marginTop: 3, lineHeight: 1.45, fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif' }}>
+              <p style={{ fontSize: 12, color: '#3c3c3e', marginTop: 3, lineHeight: 1.45, fontFamily: 'Inter, sans-serif' }}>
                 You have until midnight Sunday. Tap to review and submit.
               </p>
             </div>

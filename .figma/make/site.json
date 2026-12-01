@@ -1,0 +1,13 @@
+{
+  "description": "This application streamlines medical rotation management by displaying current rotation details, total hours logged, and entry counts, enhancing user efficiency.",
+  "robots": {
+    "index": false
+  },
+  "customScripts": {
+    "headStart": "<script>\n(function (m, a, z, e) {\n  var s, t, u, v;\n  try {\n    t = m.sessionStorage.getItem('maze-us');\n  } catch (err) {}\n\n  if (!t) {\n    t = new Date().getTime();\n    try {\n      m.sessionStorage.setItem('maze-us', t);\n    } catch (err) {}\n  }\n\n  u = document.currentScript || (function () {\n    var w = document.getElementsByTagName('script');\n    return w[w.length - 1];\n  })();\n  v = u && u.nonce;\n\n  s = a.createElement('script');\n  s.src = z + '?apiKey=' + e;\n  s.async = true;\n  if (v) s.setAttribute('nonce', v);\n  a.getElementsByTagName('head')[0].appendChild(s);\n  m.mazeUniversalSnippetApiKey = e;\n})(window, document, 'https://snippet.maze.co/maze-universal-loader.js', '8162ff6b-0741-4f1c-8ffa-91c51b87387c');\n</script>"
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

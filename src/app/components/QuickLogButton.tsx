@@ -108,7 +108,7 @@ export function QuickLogButton({ onStartDuty, currentRotation, hasActiveEntry }:
                   <div className="flex items-center justify-between px-2.5 py-1.5 bg-slate-50 rounded-lg border border-slate-200">
                     <div className="flex items-center gap-1.5">
                       <Clock className="w-3.5 h-3.5 text-[#00548B]" />
-                      <span className="text-slate-900 text-xs font-medium font-mono">
+                      <span className="text-slate-900 text-xs font-medium tabular-nums">
                         {startTime || '--:--'}
                       </span>
                     </div>
